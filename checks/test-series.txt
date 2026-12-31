@@ -1,0 +1,19 @@
+import unittest
+from series import sum_to
+
+
+class Series(unittest.TestCase):
+    def test_boundary(self):
+        self.assertEqual(sum_to(0), 0)
+        self.assertEqual(sum_to(1), 1)
+
+    def test_integer(self):
+        self.assertEqual(sum_to(10), 55)
+        self.assertEqual(sum_to(12345), 76205685)
+        self.assertIs(type(sum_to(12)), int)
+
+    def test_double(self):
+        from scale import double
+        self.assertEqual(double(-3), -6)
+        self.assertEqual(double(0), 0)
+        self.assertEqual(double(12), 24)

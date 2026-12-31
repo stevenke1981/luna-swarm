@@ -1,0 +1,8 @@
+test_boundary (test_series.Series.test_boundary) ... ok
+test_double (test_series.Series.test_double) ... ok
+test_integer (test_series.Series.test_integer) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.001s
+
+OK

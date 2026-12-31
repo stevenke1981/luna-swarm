@@ -1,0 +1,150 @@
+{
+  "bundle": "f16760263896acc02fae393ae66088c882d97f5eecff87ee889bff3909d7d59d",
+  "fixture_sha256": "3e84528986ece9a9c9c81448dc35ffd46f6f0c442ae91b3ae4345bc39b2d66c4",
+  "options": {
+    "agents": 8,
+    "parallel": 4,
+    "max_output_tokens": 512,
+    "timeout": 45,
+    "paths": [
+      "rates.py"
+    ],
+    "max_requests": 16,
+    "max_steps": 2,
+    "iterations": 1,
+    "task": "Each worker: immediately call edit_file on rates.py once. Replace exactly 'return RATES[item] - 1' with 'return RATES[item]' and change nothing else. Then reply OK. Lead: select exactly one correct revision."
+  },
+  "ok": false,
+  "elapsed_ms": 3958,
+  "completed": 8,
+  "usage": {
+    "input_tokens": 38974,
+    "output_tokens": 540,
+    "total_tokens": 39514,
+    "cached_tokens": 17343,
+    "reasoning_tokens": 143
+  },
+  "cache": null,
+  "samples": [
+    {
+      "index": 9,
+      "input": 2481,
+      "cached": 0,
+      "written": 2478,
+      "output": 54,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 10,
+      "input": 2481,
+      "cached": 0,
+      "written": 2478,
+      "output": 68,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 11,
+      "input": 2480,
+      "cached": 0,
+      "written": 2477,
+      "output": 70,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 12,
+      "input": 2480,
+      "cached": 0,
+      "written": 2477,
+      "output": 40,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 13,
+      "input": 2687,
+      "cached": 2478,
+      "written": 206,
+      "output": 23,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 14,
+      "input": 2686,
+      "cached": 2477,
+      "written": 206,
+      "output": 18,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 15,
+      "input": 2689,
+      "cached": 2478,
+      "written": 208,
+      "output": 15,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 16,
+      "input": 2688,
+      "cached": 2477,
+      "written": 208,
+      "output": 6,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 17,
+      "input": 2481,
+      "cached": 0,
+      "written": 2478,
+      "output": 38,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 18,
+      "input": 2480,
+      "cached": 0,
+      "written": 2477,
+      "output": 61,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 19,
+      "input": 2481,
+      "cached": 0,
+      "written": 2478,
+      "output": 66,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 20,
+      "input": 2687,
+      "cached": 2478,
+      "written": 206,
+      "output": 6,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 21,
+      "input": 2689,
+      "cached": 2478,
+      "written": 208,
+      "output": 5,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 22,
+      "input": 2688,
+      "cached": 2477,
+      "written": 208,
+      "output": 5,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 23,
+      "input": 2796,
+      "cached": 0,
+      "written": 2670,
+      "output": 65,
+      "model": "gpt-6-luna"
+    }
+  ]
+}

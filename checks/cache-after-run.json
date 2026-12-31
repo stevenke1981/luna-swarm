@@ -1,0 +1,101 @@
+{
+  "bundle": "eb04369ffd0d952378a66bb4ddb5f13ff68fe01063404c2b86824e901441522f",
+  "fixture_sha256": "f5a8ad01512aa55552a5595504d888c6a6fa78391a568e7d562c0012178a6819",
+  "options": {
+    "agents": 8,
+    "parallel": 4,
+    "max_output_tokens": 512,
+    "timeout": 45,
+    "context_file": "inventory.txt",
+    "task": "Look up part-0107. Everyone including lead: reply ONLY with its inventory integer, no other text."
+  },
+  "ok": true,
+  "elapsed_ms": 3424,
+  "completed": 8,
+  "usage": {
+    "input_tokens": 15174,
+    "output_tokens": 274,
+    "total_tokens": 15448,
+    "cached_tokens": 12817,
+    "cache_write_tokens": 1831,
+    "reasoning_tokens": 210
+  },
+  "cache": {
+    "mode": "auto",
+    "warmup": true,
+    "requests": 8,
+    "reported_requests": 8,
+    "hit_requests": 7,
+    "cached_tokens": 12817,
+    "input_tokens": 15174,
+    "cache_write_tokens": 1831,
+    "cached_input_pct": 84.467,
+    "hit_request_pct": 87.5
+  },
+  "samples": [
+    {
+      "index": 24,
+      "input": 1882,
+      "cached": 0,
+      "written": 1831,
+      "output": 32,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 25,
+      "input": 1881,
+      "cached": 1831,
+      "written": 0,
+      "output": 47,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 26,
+      "input": 1882,
+      "cached": 1831,
+      "written": 0,
+      "output": 33,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 27,
+      "input": 1882,
+      "cached": 1831,
+      "written": 0,
+      "output": 31,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 28,
+      "input": 1881,
+      "cached": 1831,
+      "written": 0,
+      "output": 31,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 29,
+      "input": 1881,
+      "cached": 1831,
+      "written": 0,
+      "output": 34,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 30,
+      "input": 1882,
+      "cached": 1831,
+      "written": 0,
+      "output": 35,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 31,
+      "input": 2003,
+      "cached": 1831,
+      "written": 0,
+      "output": 31,
+      "model": "gpt-6-luna"
+    }
+  ]
+}

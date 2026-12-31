@@ -1,0 +1,89 @@
+{
+  "bundle": "f16760263896acc02fae393ae66088c882d97f5eecff87ee889bff3909d7d59d",
+  "fixture_sha256": "f5a8ad01512aa55552a5595504d888c6a6fa78391a568e7d562c0012178a6819",
+  "options": {
+    "agents": 8,
+    "parallel": 4,
+    "max_output_tokens": 512,
+    "timeout": 45,
+    "context_file": "inventory.txt",
+    "task": "Look up part-0107. Everyone including lead: reply ONLY with its inventory integer, no other text."
+  },
+  "ok": true,
+  "elapsed_ms": 3076,
+  "completed": 8,
+  "usage": {
+    "input_tokens": 15119,
+    "output_tokens": 295,
+    "total_tokens": 15414,
+    "cached_tokens": 0,
+    "reasoning_tokens": 233
+  },
+  "cache": null,
+  "samples": [
+    {
+      "index": 1,
+      "input": 1875,
+      "cached": 0,
+      "written": 1872,
+      "output": 46,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 2,
+      "input": 1874,
+      "cached": 0,
+      "written": 1871,
+      "output": 61,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 3,
+      "input": 1874,
+      "cached": 0,
+      "written": 1871,
+      "output": 29,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 4,
+      "input": 1875,
+      "cached": 0,
+      "written": 1872,
+      "output": 30,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 5,
+      "input": 1875,
+      "cached": 0,
+      "written": 1872,
+      "output": 6,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 6,
+      "input": 1874,
+      "cached": 0,
+      "written": 1871,
+      "output": 45,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 7,
+      "input": 1875,
+      "cached": 0,
+      "written": 1872,
+      "output": 46,
+      "model": "gpt-6-luna"
+    },
+    {
+      "index": 8,
+      "input": 1997,
+      "cached": 0,
+      "written": 1994,
+      "output": 32,
+      "model": "gpt-6-luna"
+    }
+  ]
+}

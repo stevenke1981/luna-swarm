@@ -1,0 +1,5 @@
+def sum_to(n):
+    total = 0
+    for current in range(n):
+        total = total + current
+    return total
