@@ -16,13 +16,13 @@ def parser():
     access.add_argument("--write", action="store_true", help="Allow explicit local edits with dry_run=false")
     access.add_argument("--no-files", action="store_true", help="Remove all file tools and context_file")
     base.add_argument("--env-file", type=Path, help="Explicit OpenAI key file, overrides the process environment")
-    base.add_argument("--provider", choices=["openai", "codex"], default="openai")
+    base.add_argument("--provider", choices=["openai"], default="openai")
     out = argparse.ArgumentParser(add_help=False)
     out.add_argument("--json", action="store_true", help="Print one JSON result")
     group = argparse.ArgumentParser(add_help=False)
     group.add_argument("--agents", type=int, default=8, help="8–22 total including one lead")
     group.add_argument("--parallel", type=int, default=8, help="1–21 concurrent specialists")
-    p = argparse.ArgumentParser(prog="luna", description="GPT-6 Luna High Swarm | OpenAI Responses or Codex CLI")
+    p = argparse.ArgumentParser(prog="luna", description="GPT-6 Luna High Swarm | OpenAI Responses API only")
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("doctor", parents=[base, out], help="Check setup locally")
@@ -75,7 +75,7 @@ def dispatch(svc, ns):
         return svc.call("luna_plan", args)
     args["task"] = ns.task if ns.task not in (None, "-") else sys.stdin.read()
     if ns.cmd == "code":
-        if ns.provider != "openai" or ns.no_files:
+        if ns.no_files:
             raise HarnessError("INVALID_ARGUMENT", "code requires OpenAI and file access.")
         if ns.score and not ns.test:
             raise HarnessError("INVALID_ARGUMENT", "--score requires --test.")
@@ -101,10 +101,10 @@ def main():
     ns = parser().parse_args(argv)
     try:
         svc = Service(ns.root, files=not ns.no_files, write=ns.write, provider=ns.provider)
-        if ns.provider == "openai" and ns.cmd in ("run", "code", "doctor", "mcp"):
+        if ns.cmd in ("run", "code", "doctor", "mcp"):
             svc.key_source = configure(ns.env_file)
-            if ns.cmd == "code" and svc.key_source == "missing":
-                raise HarnessError("NO_KEY", "Set OPENAI_API_KEY before coding.")
+            if ns.cmd in ("run", "code") and svc.key_source == "missing":
+                raise HarnessError("NO_KEY", "Set OPENAI_API_KEY. Subscription fallback is disabled.")
         if ns.cmd == "mcp":
             return mcp.serve(svc)
         result = dispatch(svc, ns)
@@ -119,7 +119,7 @@ def main():
             print(result["answer"])
             if "cache" in result:
                 print("cache", dumps(result["cache"]), file=sys.stderr)
-            print(f'{result["completed"]}/{result["agents"]} agents | usage {dumps(result["usage"])}',
+            print(f'{result["completed"]}/{result["agents"]} agents | openai_api | usage {dumps(result["usage"])}',
                   file=sys.stderr)
         elif ns.cmd == "tools" and not ns.name:
             for item in result["tools"]:

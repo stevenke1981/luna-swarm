@@ -34,11 +34,11 @@ python -I $L tools
 
 ## 分析與編輯
 
-`run` 執行一次平行分析與整合。下面的模型指令會使用額度。預設透過 [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) 以 store=false 呼叫 gpt-6-luna，推理等級固定 high。選用 `run --provider codex` 會使用本機 Codex CLI 登入，從臨時目錄執行獨立唯讀工作階段。兩個後端不會自動切換。
+`run` 執行一次平行分析與整合。下面的模型指令會使用額度。只透過 [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) 以 store=false 呼叫 gpt-6-luna，推理等級固定 high。此 API 專用建置已停用 Codex 訂閱。缺少金鑰或 API 失敗時會停止。doctor、plan、run、code 的 JSON 結果會標示 billing=openai_api 與 subscription_fallback=false。
 
 ~~~powershell
 '比較兩種快取策略並說明取捨' | python -I $L run --agents 8 --parallel 4 --no-files --json
-python -I $L run --provider codex --context-file interface.txt '列出此介面漏掉的邊界條件'
+python -I $L run --provider openai --context-file interface.txt '列出此介面漏掉的邊界條件'
 ~~~
 
 `code` 使用 OpenAI 原生 [function calling](https://developers.openai.com/api/docs/guides/function-calling) 編輯檔案。每個 `--file` 都是相對於 --root 的明確目標。未指定 --root 時使用啟動目錄。模型會收到目標內容、任務、工具結果及必要的診斷，整合者還會收到候選差異與報告。請先確認資料可傳給 OpenAI。只支援 UTF-8 文字，最多 21 個目標，合計上限 64,000 bytes。新檔的上層目錄需已存在。以 / 分隔路徑。
@@ -84,7 +84,7 @@ Codex 的 TOML 範例使用全域 Skill 內的 pyz。將 USER 和 Python 路徑�
 ~~~toml
 [mcp_servers.luna-swarm]
 command = "C:/Python315/python.exe"
-args = ["-I", "C:/Users/USER/.agents/skills/luna-swarm/scripts/luna.pyz", "mcp"]
+args = ["-I", "C:/Users/USER/.agents/skills/luna-swarm/scripts/luna.pyz", "mcp", "--provider", "openai"]
 env_vars = ["OPENAI_API_KEY"]
 tool_timeout_sec = 900
 ~~~
@@ -93,8 +93,16 @@ agy 和 Claude Code 可在 PowerShell 使用各自的 CLI 完成全域 MCP 註�
 
 ~~~powershell
 $python = (Get-Command python.exe).Source
-agy mcp add --type stdio luna-swarm -- $python -I "$HOME/.gemini/config/skills/luna-swarm/scripts/luna.pyz" mcp
-claude mcp add --transport stdio --scope user luna-swarm -- $python -I "$HOME/.claude/skills/luna-swarm/scripts/luna.pyz" mcp
+agy mcp add --type stdio luna-swarm -- $python -I "$HOME/.gemini/config/skills/luna-swarm/scripts/luna.pyz" mcp --provider openai
+claude mcp add --transport stdio --scope user luna-swarm -- $python -I "$HOME/.claude/skills/luna-swarm/scripts/luna.pyz" mcp --provider openai
+~~~
+
+若原生工具清單尚未更新，可用下列方式直接呼叫安裝的 stdio MCP。從目標專案執行，以下兩個檢查不呼叫模型。將 $skill 換成所用平台的 Skill 目錄。此入口只提供唯讀權限。傳入 UTF-8 JSON，檢查退出碼與輸出的 structuredContent。已送出或狀態不明的付費工作請勿重送。
+
+~~~powershell
+$skill = "$HOME/.agents/skills/luna-swarm"
+'{}' | python -I "$skill/scripts/mcp_call.py" luna_doctor
+'{"agents":22,"parallel":6}' | python -I "$skill/scripts/mcp_call.py" luna_plan
 ~~~
 
 使用全域 Skill 時，請讓啟動用戶端的程序繼承 OPENAI_API_KEY，或將金鑰設定在所安裝 pyz 同層的 .env。其他工作目錄內的 .env 不會自動讀取。
@@ -106,7 +114,7 @@ claude mcp add --transport stdio --scope user luna-swarm -- $python -I "$HOME/.c
   "mcpServers": {
     "luna-swarm": {
       "command": "C:/Python315/python.exe",
-      "args": ["-I", "G:/luna-swarm/dist/luna.pyz", "mcp"]
+      "args": ["-I", "G:/luna-swarm/dist/luna.pyz", "mcp", "--provider", "openai"]
     }
   }
 }
@@ -133,7 +141,7 @@ python build.py
 
 ## v0.2.0 提示快取
 
-OpenAI 的 run 與 code 預設採用 --cache-mode auto。MCP 在 luna_run 或 luna_code 的 arguments 內設定 cache_mode。Codex CLI 後端沿用原設定。
+OpenAI 的 run 與 code 預設採用 --cache-mode auto。MCP 在 luna_run 或 luna_code 的 arguments 內設定 cache_mode。
 
 - **auto** 依共同提示與工具定義的 UTF-8 大小估計可重用範圍。超過或等於 3,584 bytes 且平行度大於 1 時，由第一筆必要的工作者請求先開始，其他工作者等候第一筆回覆。等待上限約為 3 秒或該角色可用時間的 1/4，取短者。不會額外發出預熱請求。
 - **parallel** 保留相同的前綴安排和快取邊界，直接開始平行處理。對已頻繁使用相同上下文、或較在意第一輪延遲的工作可選此模式。

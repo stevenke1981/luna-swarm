@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 from pathlib import Path
 import unittest
@@ -13,6 +14,7 @@ def reply(tool=None, **args):
     return {"answer": "done", "usage": {"input_tokens": 10, "output_tokens": 3}, "calls": calls}
 
 
+@patch.dict(os.environ, {"OPENAI_API_KEY": "offline-test"})
 class CodingTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

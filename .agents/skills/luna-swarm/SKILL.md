@@ -1,11 +1,21 @@
 ---
 name: luna-swarm
-description: 使用 OpenAI GPT-6 Luna High 的 8～22 人代理群分析、交叉驗證與整合結果。適用於明確要求 Luna Swarm、luna_run 或本機驗證工具的任務。一般任務不自動啟動推理。
+description: 只用 OpenAI API 金鑰執行 GPT-6 Luna High 的 8～22 人代理群分析、交叉驗證與整合結果。適用於明確要求 Luna Swarm、luna_run 或本機驗證工具的任務。一般任務不自動啟動推理。
 ---
 
 # Luna Swarm
 
-先用 MCP 的 luna_doctor 核對工作區、provider 和 access，再用 luna_plan 確認 agents 與 parallel。預設 openai 會使用 OPENAI_API_KEY 和 OpenAI Responses API 額度。選用 codex 必須在啟動時指定，使用本機 Codex CLI 登入。不自動切換。
+Luna 只用 OPENAI_API_KEY 連線至 OpenAI Responses API。禁止用 Codex 登入、訂閱或宿主的子代理代替 Luna。金鑰缺少、無權限或額度不足時停止，回報錯誤。宿主對話本身的計費與 Luna 分開。
+
+優先查找 luna-swarm 的原生 MCP 工具 luna_doctor 與 luna_plan。若對話沒有列出工具，請在目標專案工作目錄，用本技能同層的 scripts/mcp_call.py 啟動同一套 stdio MCP。以本技能所在目錄的絕對路徑設定 $skill，勿切換到安裝目錄。
+
+~~~powershell
+$bridge = Join-Path $skill 'scripts/mcp_call.py'
+'{}' | python -I $bridge luna_doctor
+'{"agents":22,"parallel":6}' | python -I $bridge luna_plan
+~~~
+
+執行推理前確認 doctor 的 workspace、access、provider=openai、billing=openai_api、subscription_fallback=false、ready=true。doctor 不驗證線上權限。檢查 plan 的 agents 與 parallel。依授權將 JSON 參數物件以 UTF-8 stdin 交給同一腳本的 luna_run 或 luna_code。此入口唯讀，輸出 structuredContent，退出碼非零時停止。宿主若已送出請求或結果不明，禁止自動改走另一入口重送。
 
 CLI 請以本技能的 scripts/run.py 絕對路徑作為 $luna，保留目標專案工作目錄。支援 Python 3.11 以上。
 
@@ -25,7 +35,7 @@ python -I $luna plan --agents 8 --parallel 4 --json
 
 ## 實際修改與迭代
 
-需要改檔時選 OpenAI 的 luna_code，或用 CLI code。先確認使用者授權的路徑、API 用量及可傳出的內容。專案 .env 可填 OPENAI_API_KEY，請勿讀出或回傳金鑰。已有環境變數優先。doctor 的 key_source 只標示來源。
+需要改檔時選 OpenAI 的 luna_code，或用 CLI code。先確認使用者授權的路徑、API 用量及可傳出的內容。全域安裝從啟動環境或安裝的 pyz 同層 .env 取得 OPENAI_API_KEY，不掃描工作目錄的 .env。請勿讀出或回傳金鑰。已有環境變數優先。doctor 的 key_source 只標示來源。
 
 ~~~powershell
 python -I $luna code --file calc.py --agents 8 --parallel 4 --iterations 2 --max-requests 32 --json '修正加總邊界'

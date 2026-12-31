@@ -100,3 +100,46 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(replies[7]["structuredContent"]["code"], "WRITE_DISABLED")
         self.assertEqual(replies[8]["structuredContent"]["code"], "INVALID_ARGUMENT")
         self.assertFalse((self.root / "blocked.txt").exists())
+
+    def test_api_only_routes(self):
+        for entry in (self.pyz, self.skill):
+            for cmd in ("doctor", "mcp", "run"):
+                self.cli(cmd, "--provider", "codex", entry=entry, code=2)
+            no_key = json.loads(self.cli("run", "--json", entry=entry, code=1))
+            self.assertEqual(no_key["error"]["code"], "NO_KEY")
+            code = json.loads(self.cli("code", "--file", "absent.py", "--json", entry=entry, code=1))
+            self.assertEqual(code["error"]["code"], "NO_KEY")
+        with zipfile.ZipFile(self.pyz) as archive:
+            self.assertNotIn("luna/backend.py", archive.namelist())
+
+    def test_mcp_bridge_without_key(self):
+        bridge = self.skill.with_name("mcp_call.py")
+        doc = json.loads(self.cli("luna_doctor", data="{}", entry=bridge))
+        self.assertEqual(doc["workspace"], str(self.root.resolve()))
+        self.assertEqual((doc["provider"], doc["billing"]), ("openai", "openai_api"))
+        self.assertFalse(doc["subscription_fallback"])
+        self.assertFalse(doc["ready"])
+        for tool in ("luna_run", "luna_code"):
+            error = json.loads(self.cli(tool, data='{"task":"no charge"}', entry=bridge, code=1))
+            self.assertEqual(error["code"], "NO_KEY")
+        plan = json.loads(self.cli("luna_plan", data='{"agents":22,"parallel":6}', entry=bridge))
+        self.assertEqual((plan["agents"], plan["parallel"]), (22, 6))
+        self.assertEqual(plan["billing"], "openai_api")
+        self.assertFalse(plan["subscription_fallback"])
+        error = json.loads(self.cli("luna_plan", data='{"agents":1}', entry=bridge, code=1))
+        self.assertEqual(error["code"], "INVALID_ARGUMENT")
+        self.cli("luna_run", data="bad", entry=bridge, code=1)
+        self.cli("luna_plan", data='{"agents":22,"agents":10}', entry=bridge, code=1)
+
+    def test_mcp_bridge_with_key_is_read_only(self):
+        bridge = self.skill.with_name("mcp_call.py")
+        self.env["OPENAI_API_KEY"] = "offline-test"
+        try:
+            raw = self.cli("luna_doctor", data="{}", entry=bridge)
+            self.assertNotIn("offline-test", raw)
+            self.assertTrue(json.loads(raw)["ready"])
+            denial = self.cli("luna_code", entry=bridge, code=1,
+                              data='{"task":"x","paths":["probe.txt"],"apply":true}')
+            self.assertEqual(json.loads(denial)["code"], "WRITE_DISABLED")
+        finally:
+            del self.env["OPENAI_API_KEY"]

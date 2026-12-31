@@ -16,6 +16,7 @@ from luna.verify import check
 from tests.test_coding import reply
 
 
+@patch.dict(os.environ, {"OPENAI_API_KEY": "offline-test"})
 class IntegrationTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

@@ -11,7 +11,7 @@
 | 失敗修正、退步保留與自訂指標 | PASS | [編輯測試](tests/test_coding.py) 與 [整合測試](tests/test_integration.py) 使用模擬模型呼叫和真實暫存檔、Python 測試。包括首輪錯誤、次輪修正，及 10 → 1 的合成分數。自訂 score 模式未再付費測試。 |
 | 22 人 | PASS（離線） | 21 位工作者與 1 位整合者的排序、併發上限和使用量彙總。22 人付費測試 NOT_RUN。 |
 | MCP、Skill | PASS（本機） | 從含中文與空格的獨立目錄啟動封裝 CLI、Skill 和 stdio MCP。驗證 14 項工具、預設拒寫、模擬模型經 MCP 實際建立檔案。MCP 的寫檔模型路徑未再付費測試。 |
-| Codex CLI | PASS（單次探測） | 0.177.3 已登入，單一 high 程序回覆 LUNA_HIGH_OK。出現一項技能上下文容量警告。Codex 後端限 run，多人推理由離線測試覆蓋。 |
+| 舊版 Codex CLI 推理（API 專用版已移除） | PASS（歷史單次探測） | 0.177.3 已登入，單一 high 程序回覆 LUNA_HIGH_OK。出現一項技能上下文容量警告。Codex 後端限 run，多人推理由離線測試覆蓋。 |
 | .env | PASS | 空白設定範本，真實 .env 已被 Git 排除。封裝不含 .env，測試金鑰未出現在 doctor 輸出。 |
 | 其他作業系統與長期壓力測試 | NOT_RUN | 僅此 Windows 主機有實測資料。 |
 

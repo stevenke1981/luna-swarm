@@ -1,6 +1,7 @@
 """Prefix equality, API accounting, coordination and isolation. Never contacts OpenAI."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import threading
 import unittest
@@ -15,6 +16,7 @@ def reply(read=0):
     return {"answer": "ok", "usage": {"input_tokens": 2000, "cached_tokens": read, "cache_write_tokens": 2}}
 
 
+@patch.dict(os.environ, {"OPENAI_API_KEY": "offline-test"})
 class CacheTests(unittest.TestCase):
     def test_same_shared_prefix_even_for_lead(self):
         plan = swarm.plan(22)

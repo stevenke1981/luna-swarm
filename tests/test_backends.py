@@ -4,7 +4,7 @@ from pathlib import Path
 from threading import Event, Thread
 from unittest import TestCase, mock
 
-from luna import platform, backend, swarm
+from luna import platform, swarm
 from luna.common import HarnessError
 from luna.service import Service
 
@@ -38,6 +38,21 @@ class PlatformTests(TestCase):
         self.assertEqual(json.loads(body), {"input": "task", "store": False, "model": "gpt-6-luna",
                                            "reasoning": {"effort": "high"}, "max_output_tokens": 256})
         self.assertNotIn("offline-test", str(r))
+
+    @mock.patch("subprocess.Popen")
+    def test_six_way_swarm_only_uses_responses_api(self, process):
+        svc = Service(Path.cwd())
+        result = svc.call("luna_run", {"task": "offline", "agents": 22, "parallel": 6})
+        self.assertEqual((result["completed"], result["billing"]), (22, "openai_api"))
+        self.assertFalse(result["subscription_fallback"])
+        self.assertEqual(self.http.call_count, 22)
+        for call in self.http.call_args_list:
+            self.assertEqual(call.args[0], "api.openai.com")
+        self.assertEqual(self.conn.request.call_count, 22)
+        for call in self.conn.request.call_args_list:
+            self.assertEqual(call.args[:2], ("POST", "/v1/responses"))
+            self.assertEqual(call.args[3]["Authorization"], "Bearer offline-test")
+        process.assert_not_called()
 
     def test_missing_key(self):
         with mock.patch.dict(os.environ, {"OPENAI_API_KEY": ""}), self.assertRaises(HarnessError) as e:
@@ -107,23 +122,25 @@ class PlatformTests(TestCase):
             self.assertEqual(fake.call_count, 7 if expected == "REPORTS_TOO_LARGE" else 1)
             self.assertFalse(e.exception.details["usage_complete"])
 
+    @mock.patch("subprocess.Popen")
+    def test_no_key_fails_before_work(self, process):
+        svc = Service(Path.cwd())
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
+            for name, args in [("luna_run", {"context_file": "absent"}),
+                               ("luna_code", {"paths": ["absent"]})]:
+                with self.assertRaises(HarnessError) as err:
+                    svc.call(name, {"task": "test", **args})
+                self.assertEqual(err.exception.code, "NO_KEY")
+        self.http.assert_not_called()
+        process.assert_not_called()
 
-class CodexTests(TestCase):
-    def test_final_not_commentary(self):
-        data = [
-            {"type": "item.completed", "item": {"type": "agent_message", "text": "hi", "phase": "commentary"}},
-            {"type": "item.completed", "item": {"type": "agent_message", "text": "ok", "phase": "final_answer"}},
-            {"type": "turn.completed", "usage": {"input_tokens": 4}},
-        ]
-        encoded = "\n".join(map(json.dumps, data)).encode()
-        self.assertEqual(backend.parse_events(encoded, 0)["answer"], "ok")
-        for raw, rc in [(b"", 0), (b'{"type":"turn.failed"}', 0), (encoded, 1), (b"bad", 0)]:
-            with self.assertRaises(HarnessError):
-                backend.parse_events(raw, rc)
-
-    @mock.patch("luna.backend.executable", return_value="codex")
-    def test_codex_command(self, _):
-        args = backend.command()
-        for value in ("read-only", "gpt-6-luna", 'model_reasoning_effort="high"', "--ephemeral", "--ignore-user-config"):
-            self.assertIn(value, args)
-        self.assertEqual(args[-1], "-")
+    @mock.patch("subprocess.Popen")
+    def test_api_rejection_never_launches_codex(self, process):
+        svc = Service(Path.cwd())
+        for status in (401, 403, 429):
+            self.res.status = status
+            with self.assertRaises(HarnessError) as err:
+                svc.call("luna_run", {"task": "test", "parallel": 1})
+            self.assertEqual(err.exception.code, f"HTTP_{status}")
+        self.assertEqual(self.conn.request.call_count, 3)
+        process.assert_not_called()

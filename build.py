@@ -17,7 +17,7 @@ def build():
     skill = ROOT / ".agents" / "skills" / "luna-swarm"
     archive = output.with_name("luna-swarm.zip")
     with ZipFile(archive, "w") as z:
-        for name in ("SKILL.md", "agents/openai.yaml", "scripts/run.py"):
+        for name in ("SKILL.md", "agents/openai.yaml", "scripts/run.py", "scripts/mcp_call.py"):
             z.writestr(ZipInfo("luna-swarm/" + name), (skill / name).read_text(encoding="utf-8").encode())
         z.writestr(ZipInfo("luna-swarm/scripts/luna.pyz"), output.read_bytes())
     print(hashlib.sha256(archive.read_bytes()).hexdigest(), archive)

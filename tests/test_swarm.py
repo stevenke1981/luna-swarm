@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import threading
 import time
@@ -11,6 +12,7 @@ from luna.common import HarnessError
 from luna.service import Service
 
 
+@patch.dict(os.environ, {"OPENAI_API_KEY": "offline-test"})
 class SwarmTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -114,12 +116,12 @@ class SwarmTests(unittest.TestCase):
         infer.assert_not_called()
 
     @patch("luna.platform.infer")
-    @patch("luna.backend.infer", return_value={"answer": "CLI"})
-    def test_provider_is_explicit(self, cli, api):
-        svc = Service(self.root, provider="codex")
-        out = svc.call("luna_run", {"task": "x"})
-        self.assertEqual(out["answer"], "CLI")
-        self.assertEqual(cli.call_count, 8)
+    @patch("subprocess.Popen")
+    def test_reject_subscription(self, process, api):
+        with self.assertRaises(HarnessError) as exc:
+            Service(self.root, provider="codex")
+        self.assertEqual(exc.exception.code, "INVALID_ARGUMENT")
         with self.assertRaises(HarnessError):
-            svc.call("luna_run", {"task": "x", "max_output_tokens": 123})
+            self.svc.call("luna_run", {"task": "x", "provider": "codex"})
         api.assert_not_called()
+        process.assert_not_called()

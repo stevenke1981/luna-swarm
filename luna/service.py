@@ -3,7 +3,7 @@ from functools import partial
 from pathlib import Path
 from threading import Event, Lock
 
-from . import EFFORT, MODEL, __version__, backend, platform, pure, swarm
+from . import EFFORT, MODEL, __version__, platform, pure, swarm
 from .coding import Coding
 from .cache import Batch
 from .common import HarnessError, spec, validate
@@ -27,8 +27,8 @@ RUN = {**PLAN, "cache_mode": {"type": "string", "enum": ["auto", "parallel"], "d
 
 class Service:
     def __init__(self, root: Path, *, write=False, files=True, provider="openai"):
-        if provider not in ("openai", "codex") or (write and not files):
-            raise HarnessError("INVALID_ARGUMENT", "Invalid provider or conflicting file permissions.")
+        if provider != "openai" or (write and not files):
+            raise HarnessError("INVALID_ARGUMENT", "Only the OpenAI API is supported. Check provider and file permissions.")
         self.provider = provider
         self.key_source = "environment" if platform.has_key() else "missing"
         self.mode = ("write" if write else "read") if files else "none"
@@ -41,21 +41,17 @@ class Service:
         self.local = pure.specs() + (self.workspace.specs() if self.workspace else [])
         self.names = {s["function"]["name"] for s in self.local}
         fields = dict(RUN)
-        if provider == "codex":
-            fields.pop("cache_mode")
-            fields.pop("max_output_tokens")
-            fields.pop("max_total_output_tokens")
         if files:
             fields["context_file"] = {"type": "string", "minLength": 1, "maxLength": 4096,
                                       "description": "Optional relative UTF-8 file to send to every agent."}
         self.tools = [
             spec("luna_doctor", "Local diagnostics. No model call.", {}),
             spec("luna_plan", "Preview independent roles and lead without model calls.", PLAN),
-            spec("luna_run", f"Run 8–22 GPT-6 Luna high agents via {provider}. Uses quota. "
+            spec("luna_run", "Run 8–22 GPT-6 Luna high agents. Billed to the OpenAI API key. "
                  "Sends task, optional context and specialist reports.", fields, ["task"]),
             *self.local,
         ]
-        if provider == "openai" and files:
+        if files:
             coding = {**RUN, "paths": {"type": "array", "minItems": 1, "maxItems": 21,
                                        "items": {"type": "string", "minLength": 1, "maxLength": 4096},
                                        "description": "Only these UTF-8 files may be sent to OpenAI and edited."},
@@ -66,7 +62,7 @@ class Service:
                       "apply": {"type": "boolean", "default": False,
                                 "description": "Apply selected changes only on a writable server."}}
             self.tools.insert(3, spec("luna_code", "Run staged coding agents with deterministic tools. "
-                                     "Uses API quota. MCP checks syntax only. No shell or test execution.",
+                                     "Billed to the OpenAI API key. MCP checks syntax only. No shell or test execution.",
                                      coding, ["task", "paths"]))
         self.schemas = {s["function"]["name"]: s["function"]["parameters"] for s in self.tools}
 
@@ -90,19 +86,24 @@ class Service:
                     return self.workspace.call(name, args)
                 except OSError:
                     raise HarnessError("IO_ERROR", "Check workspace file access.") from None
+        route = {"provider": self.provider, "billing": "openai_api", "subscription_fallback": False}
         if name == "luna_doctor":
-            diag = backend.doctor() if self.provider == "codex" else {
+            diag = {
+                "endpoint": "https://api.openai.com/v1/responses",
                 "ready": platform.has_key(), "api_key_present": platform.has_key(), "key_source": self.key_source,
                 "prompt_cache": {"default": "auto", "modes": ["auto", "parallel"], "scope": "openai"},
-                "hint": "Set OPENAI_API_KEY. This offline check does not test quota or model access."}
-            return {"model": MODEL, "effort": EFFORT, "provider": self.provider, "version": __version__,
+                "hint": ("Offline only. API quota and model access are unverified." if platform.has_key()
+                         else "Set OPENAI_API_KEY and restart this server. No subscription fallback.")}
+            return {"model": MODEL, "effort": EFFORT, **route, "version": __version__,
                     "workspace": str(self.workspace.root) if self.workspace else None,
                     "access": self.mode, "local_tools": sorted(self.names), **diag}
         schedule = swarm.plan(args.get("agents", 8), args.get("parallel", 8))
         if name == "luna_plan":
-            return {**schedule, "provider": self.provider}
+            return {**schedule, **route}
         if not args["task"].strip():
             raise HarnessError("INVALID_ARGUMENT", "Task cannot be blank.")
+        if not platform.has_key():
+            raise HarnessError("NO_KEY", "Set OPENAI_API_KEY. Subscription fallback is disabled.")
         if not self.active.acquire(blocking=False):
             raise HarnessError("BUSY", "A swarm is already running on this server.")
         batch = None
@@ -110,7 +111,7 @@ class Service:
             if name == "luna_code":
                 coding = Coding(self, args, schedule, cancel, test_name, score)
                 batch = coding.cache
-                return {"provider": self.provider, **coding.run()}
+                return {**coding.run(), **route}
             context = None
             if "context_file" in args:
                 doc = self.call("read_file", {"path": args["context_file"]}, cancel=cancel)
@@ -122,15 +123,14 @@ class Service:
                 cap = min(cap or 128000, args["max_total_output_tokens"] // schedule["agents"])
                 if cap < 16:
                     raise HarnessError("INVALID_ARGUMENT", "Allow at least 16 output tokens per agent.")
-            batch = Batch(args.get("cache_mode", "auto"), schedule["parallel"]) if self.provider == "openai" else None
-            infer = partial(batch.infer, max_output_tokens=cap) if batch else backend.infer
+            batch = Batch(args.get("cache_mode", "auto"), schedule["parallel"])
+            infer = partial(batch.infer, max_output_tokens=cap)
             result = swarm.run(schedule, args["task"], infer, context=context, cancel=cancel,
-                               timeout=args.get("timeout", 300), structured=batch is not None)
-            if batch:
-                result["cache"] = batch.summary()
+                               timeout=args.get("timeout", 300), structured=True)
+            result["cache"] = batch.summary()
             if context is not None:
                 result["context_sha256"] = doc["sha256"]
-            return {"provider": self.provider, **result}
+            return {**result, **route}
         except HarnessError as exc:
             if batch is not None and batch.entered:
                 exc.details["cache"] = batch.summary()
