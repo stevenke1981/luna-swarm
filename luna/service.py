@@ -1,5 +1,8 @@
-"""One API for terminal and MCP. Model quota is used by luna_run and luna_code."""
-from functools import partial
+"""One API for terminal and MCP. Model quota is used by luna_run, luna_code and luna_auto."""
+from contextlib import nullcontext
+
+from .session import Session, run_directory
+from .ledger import Ledger, list_runs, read_summary
 from pathlib import Path
 from threading import Event, Lock
 
@@ -14,8 +17,11 @@ def integer(low, high, default):
     return {"type": "integer", "minimum": low, "maximum": high, "default": default}
 
 
-PLAN = {"agents": integer(8, 22, 8), "parallel": integer(1, 21, 8)}
-RUN = {**PLAN, "cache_mode": {"type": "string", "enum": ["auto", "parallel"], "default": "auto",
+PLAN = {"agents": integer(8, 22, 8), "parallel": integer(1, 21, 6)}
+RUN_ID = {"type": "string", "minLength": 32, "maxLength": 32}
+RUN = {**PLAN, "resume": RUN_ID, "retries": integer(0, 3, 1),
+       "adaptive": {"type": "boolean", "default": True},
+       "max_requests": {"type": "integer", "minimum": 8, "maximum": 512}, "cache_mode": {"type": "string", "enum": ["auto", "parallel"], "default": "auto",
                               "description": "Auto lets one worker warm long prefixes. Parallel skips the wait."},
        "task": {"type": "string", "minLength": 1, "maxLength": 32000},
        "max_total_output_tokens": {"type": "integer", "minimum": 128, "maximum": 2816000,
@@ -26,7 +32,7 @@ RUN = {**PLAN, "cache_mode": {"type": "string", "enum": ["auto", "parallel"], "d
 
 
 class Service:
-    def __init__(self, root: Path, *, write=False, files=True, provider="openai"):
+    def __init__(self, root: Path, *, write=False, files=True, provider="openai", persistent=False, ledger_dir=None):
         if provider != "openai" or (write and not files):
             raise HarnessError("INVALID_ARGUMENT", "Only the OpenAI API is supported. Check provider and file permissions.")
         self.provider = provider
@@ -36,6 +42,8 @@ class Service:
             self.workspace = Workspace(root, write) if files else None
         except (ValueError, RuntimeError, OSError):
             raise HarnessError("INVALID_ROOT", "Choose an existing workspace directory.") from None
+        self.ledger_dir = ledger_dir or run_directory(self.workspace.root if files else Path(root).resolve())
+        self.persistent = persistent
         self.lock = Lock()
         self.active = Lock()
         self.local = pure.specs() + (self.workspace.specs() if self.workspace else [])
@@ -49,6 +57,8 @@ class Service:
             spec("luna_plan", "Preview independent roles and lead without model calls.", PLAN),
             spec("luna_run", "Run 8–22 GPT-6 Luna high agents. Billed to the OpenAI API key. "
                  "Sends task, optional context and specialist reports.", fields, ["task"]),
+            spec("luna_usage", "Offline usage dashboard for this workspace. Prices are estimates.",
+                 {"run_id": RUN_ID}),
             *self.local,
         ]
         if files:
@@ -61,6 +71,9 @@ class Service:
                                    "description": "Minimize total UTF-8 bytes while passing checks."},
                       "apply": {"type": "boolean", "default": False,
                                 "description": "Apply selected changes only on a writable server."}}
+            auto = {**fields, **coding, "agents": integer(8, 22, 22)}
+            self.tools.append(spec("luna_auto", "With paths, stage coding edits. Without paths, analyze. "
+                                   "Defaults to 22 agents, six parallel. Uses API quota.", auto, ["task"]))
             self.tools.insert(3, spec("luna_code", "Run staged coding agents with deterministic tools. "
                                      "Billed to the OpenAI API key. MCP checks syntax only. No shell or test execution.",
                                      coding, ["task", "paths"]))
@@ -69,13 +82,21 @@ class Service:
     def specs(self):
         return self.tools
 
-    def call(self, name, args, *, cancel=None, test_name=None, score=False):
+    def call(self, name, args, *, cancel=None, test_name=None, score=False, cpp_inputs=None):
         cancel = cancel or Event()
         if cancel.is_set():
             raise HarnessError("CANCELLED", "Cancelled before execution.")
         if name not in self.schemas:
             raise HarnessError("UNKNOWN_TOOL", "See tools for available functions.")
         validate(self.schemas[name], args)
+        if name == "luna_usage":
+            if "run_id" in args:
+                return read_summary(args["run_id"], base=self.ledger_dir)
+            return {"runs": list_runs(base=self.ledger_dir)}
+        if name == "luna_auto":
+            args = {"agents": 22, **args}
+            name = "luna_code" if args.get("paths") else "luna_run"
+            validate(self.schemas[name], args)
         if name in self.names:
             if name in {s["function"]["name"] for s in pure.specs()}:
                 return pure.call(name, args)
@@ -96,8 +117,8 @@ class Service:
                          else "Set OPENAI_API_KEY and restart this server. No subscription fallback.")}
             return {"model": MODEL, "effort": EFFORT, **route, "version": __version__,
                     "workspace": str(self.workspace.root) if self.workspace else None,
-                    "access": self.mode, "local_tools": sorted(self.names), **diag}
-        schedule = swarm.plan(args.get("agents", 8), args.get("parallel", 8))
+                    "access": self.mode, "persistent": self.persistent, "local_tools": sorted(self.names), **diag}
+        schedule = swarm.plan(args.get("agents", 8), args.get("parallel", 6))
         if name == "luna_plan":
             return {**schedule, **route}
         if not args["task"].strip():
@@ -106,34 +127,36 @@ class Service:
             raise HarnessError("NO_KEY", "Set OPENAI_API_KEY. Subscription fallback is disabled.")
         if not self.active.acquire(blocking=False):
             raise HarnessError("BUSY", "A swarm is already running on this server.")
-        batch = None
         try:
-            if name == "luna_code":
-                coding = Coding(self, args, schedule, cancel, test_name, score)
-                batch = coding.cache
-                return {**coding.run(), **route}
-            context = None
-            if "context_file" in args:
-                doc = self.call("read_file", {"path": args["context_file"]}, cancel=cancel)
-                if len(doc["text"].encode()) > 64000:
-                    raise HarnessError("CONTEXT_SIZE", "Provide a UTF-8 reference up to 64000 bytes.")
-                context = doc["text"]
-            cap = args.get("max_output_tokens")
-            if "max_total_output_tokens" in args:
-                cap = min(cap or 128000, args["max_total_output_tokens"] // schedule["agents"])
-                if cap < 16:
-                    raise HarnessError("INVALID_ARGUMENT", "Allow at least 16 output tokens per agent.")
-            batch = Batch(args.get("cache_mode", "auto"), schedule["parallel"])
-            infer = partial(batch.infer, max_output_tokens=cap)
-            result = swarm.run(schedule, args["task"], infer, context=context, cancel=cancel,
-                               timeout=args.get("timeout", 300), structured=True)
-            result["cache"] = batch.summary()
-            if context is not None:
-                result["context_sha256"] = doc["sha256"]
-            return {**result, **route}
-        except HarnessError as exc:
-            if batch is not None and batch.entered:
-                exc.details["cache"] = batch.summary()
-            raise
+            book = Ledger(args.get("resume"), base=self.ledger_dir, defer=True) if self.persistent else nullcontext()
+            with book as ledger:
+                coding = None
+                context = None
+                if name == "luna_code":
+                    coding = Coding(self, args, schedule, cancel, test_name, score,
+                                    cpp_inputs=cpp_inputs, ledger=ledger)
+                    session = coding.session
+                else:
+                    if "context_file" in args:
+                        doc = self.call("read_file", {"path": args["context_file"]}, cancel=cancel)
+                        if len(doc["text"].encode()) > 64000:
+                            raise HarnessError("CONTEXT_SIZE", "Provide a UTF-8 reference up to 64000 bytes.")
+                        context = doc["text"]
+                    batch = Batch(args.get("cache_mode", "auto"), schedule["parallel"])
+                    session = Session(args, schedule, batch, ledger, context=context)
+                try:
+                    if coding:
+                        result = coding.run()
+                    else:
+                        result = swarm.run(schedule, args["task"], None, context=context, cancel=cancel,
+                                           timeout=args.get("timeout", 300), structured=True, session=session)
+                        if context is not None:
+                            result["context_sha256"] = doc["sha256"]
+                except HarnessError as exc:
+                    session.close(exc.details, False)
+                    exc.details.update(route)
+                    raise
+                session.close(result, True)
+                return {**result, **route}
         finally:
             self.active.release()

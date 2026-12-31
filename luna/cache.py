@@ -6,6 +6,14 @@ from . import platform
 from .common import dumps, HarnessError
 
 
+def stop_batch(error):
+    # A single truncated answer should not discard sibling work.
+    return (not isinstance(error, HarnessError) or error.code in {
+        "NO_KEY", "HTTP_401", "HTTP_403", "HTTP_404", "HTTP_429", "CANCELLED",
+        "REQUEST_LIMIT", "TOKEN_LIMIT", "MODEL_MISMATCH", "LEDGER_IO", "BUDGET_LIMIT",
+    })
+
+
 def messages(instruction, shared, personal):
     """Separate reusable data and the shared task from role-specific instructions."""
     blocks = []
@@ -82,8 +90,8 @@ class Batch:
                 with self.lock:
                     self.usage.append(result.get("usage", {}))
             return result
-        except BaseException:
-            if first:
+        except BaseException as exc:
+            if stop_batch(exc):
                 cancel.set()
             raise
         finally:

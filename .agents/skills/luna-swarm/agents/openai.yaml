@@ -1,4 +1,4 @@
 interface:
   display_name: "Luna Swarm"
-  short_description: "GPT-6 Luna High 多代理分析、整合與本機工具"
-  default_prompt: "Use $luna-swarm to plan a GPT-6 Luna High team and verify the result."
+  short_description: "GPT-6 Luna High 實作、編譯、測試、續跑與用量核對"
+  default_prompt: "Use $luna-swarm with the OpenAI API. For coding, select explicit files, verify changes and report usage."

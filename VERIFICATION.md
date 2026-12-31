@@ -1,4 +1,37 @@
-# Luna Swarm 0.1.0 驗證
+# Luna Swarm 0.3.0 驗證
+
+2026-12-31，Windows 11 x64。獨立合成專案 GridIndex，GCC 16.2、C++23、CMake 4.4.2、Ninja、CTest。以與全域安裝相同的 luna.pyz 執行一次實際付費介面測試，使用 OpenAI API 金鑰，無訂閱回退。其餘回歸、安裝與效能驗證均未呼叫模型。未公開工作區帳本、金鑰、請求識別碼或組織 CSV。
+
+| 驗收項目 | 狀態 | 觀察 |
+|---|---|---|
+| 自動選擇程式實作 | PASS | CLI auto 指定三個 --file，21 位工作者各自成功執行 edit_file，整合者用 select_changes 選取三份候選。僅三個標頭寫回，測試及 CMakeLists.txt 與基準逐位元組一致。 |
+| 22 人與六路上限 | PASS | 21 位工作者加一位整合者。51 個不同的 HTTP 請求 ID 雜湊，全部 HTTP 200，依送出和回應時間計算的同時在途峰值為 6。 |
+| 截斷與自動恢復 | PASS | 測試程式只把 W01 第一筆送出的 cap 從預留 1,536 降為 16，API 確實回傳 incomplete。自動重試上限 3,072 並完成。共 50 筆 completed，1 筆 incomplete。 |
+| 故障隔離與部分續跑 | PASS | 離線模擬單一工作者和整合者各自中斷。新服務實例讀取帳本，僅重跑缺少的角色。檔案變更和預算耗盡會阻擋續跑。拒答、失敗狀態及內容過濾不自動重送。 |
+| C++23 建置與測試 | PASS | 原始版本 3 組皆失敗，共 8,631 個錯誤。兩輪修正各自經過設定、編譯、Ninja 相依確認與 CTest。獨立重新建置後 3/3 組、41,198/41,198 個斷言通過。離線驗證也拒絕未編譯的目標、空集合與跳過測試。 |
+| Problem Solver 與 RSI | PASS | 第一輪修復索引、負數取餘和線性搜尋。第二輪根據分數改用二分下界搜尋，同一批 30,780 筆搜尋檢查的回呼總次數從 9,712,148 降為 141,676，減少 98.54%。此指標衡量資料讀取次數，未測量執行時間加速比。 |
+| 用量與帳本 | PASS | 51 筆請求均列入最上層統計。平台逐分鐘匯出與本機請求數、輸入、輸出、快取讀取及寫入完全相符。完成後帳本只留摘要。 |
+| 全域 Skill 與 MCP | PASS | Codex 桌面版執行檔與 CLI 的新 app-server、agy ACP、Claude Code 都辨識一份 Skill 和 16 個工具。以各端實際設定在獨立專案起動 stdio，均通過 doctor、22/6 plan、usage 查詢。 |
+| 回歸和獨立審查 | PASS | Python 3.12.10 工具鏈 check、build、104 項測試通過。獨立審查發現續跑額度、未編入目標和失敗重試三個問題，修正後重新驗證通過。 |
+
+## 重現方式
+
+在獨立目錄準備受信任的 CMake 專案。目標為 include/index.hpp、include/wrap.hpp、include/find.hpp。測試由 tests.cpp 編譯並註冊三個 CTest 案例，僅搜尋案例印出 LUNA_SCORE。測試使用固定輸入，檢查整數極值、空序列、重複值、找不到目標和索引越界。下例示意同一工作流程，需另行授權 API 用量與本機執行。一般執行不注入截斷，模型產生的差異和費用可能變動。
+
+~~~powershell
+python -I $L auto --file include/index.hpp --file include/wrap.hpp --file include/find.hpp --cpp --extra tests.cpp --write --score --iterations 2 --agents 22 --parallel 6 --max-steps 4 --retries 1 --max-requests 110 --max-output-tokens 3072 --max-total-output-tokens 337920 --timeout 120 --json '第一輪修正列優先索引、週期欄位及線性下界搜尋。第二輪只將搜尋改為二分法，降低讀取次數。'
+python -I $L usage --json
+~~~
+
+實測 23.821 秒。輸入 88,286 tokens，快取讀取 41,518、寫入 40,761。快取輸入占比 47.027%，命中請求 27/51（52.941%）。輸出 4,059 tokens，內含推理 1,710。以每百萬 tokens 一般輸入 US$0.10、快取讀 US$0.01、快取寫 US$0.125、輸出 US$0.50 計算，標準估價為 US$0.008140505。[OpenAI API 用量與費用說明](https://help.openai.com/en/articles/10306912-sharing-feedback-evaluation-and-fine-tuning-data-and-api-inputs-and-outputs-with-openai)解釋了免費用量和成本的差異。模型回覆的 default 無法證明實際扣款，須另查平台用量和帳單。
+
+## 本機效能
+
+獨立複測使用 Windows 11、Python 3.15.2。以 3052fef 為基準，各預熱一次，取 12 組中位數。doctor 啟動從 225.23 ms 增至 240.04 ms。模擬 22 人、六路、固定模型回覆及相同 512 tokens 上限，舊版 2.07 ms，新版停用持久化 3.50 ms，啟用持久化 209.06 ms。此為本機額外成本，包含每次派送前持久化與檔案同步，未包含網路。主機負載會影響測量。
+
+---
+
+## 舊版紀錄 · Luna Swarm 0.1.0
 
 2026-12-31，Windows 11 x64、Python 3.12.10 與 3.15.2。使用本機未提交的工作樹。OpenAI 測試僅送出合成資料，後續修正使用離線測試。未上傳其他專案的原始碼。
 

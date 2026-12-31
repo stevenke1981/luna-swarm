@@ -39,7 +39,7 @@ def invoke(tool, args):
             if info["serverInfo"]["name"] != "luna-swarm":
                 raise ValueError("Unexpected MCP server")
             rpc("notifications/initialized", {})
-            if tool in ("luna_run", "luna_code"):
+            if tool in ("luna_run", "luna_code", "luna_auto"):
                 doc = rpc("tools/call", {"name": "luna_doctor", "arguments": {}}, 2)["structuredContent"]
                 if (doc.get("provider") != "openai" or doc.get("billing") != "openai_api"
                         or doc.get("subscription_fallback") is not False or doc.get("access") != "read"

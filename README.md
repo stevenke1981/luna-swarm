@@ -1,4 +1,4 @@
-# Luna Swarm v0.2.0
+# Luna Swarm v0.3.0
 
 把 [OpenAI GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) 設為 high，交給 7～21 位工作者和一位整合者。Python 3.11 以上，執行時只用標準函式庫。可從其他專案呼叫 CLI、stdio MCP 或專案 Skill。
 
@@ -16,8 +16,8 @@ git clone https://github.com/stevenke1981/luna-swarm.git G:\luna-swarm
 Set-Location G:\luna-swarm
 python build.py
 $L = 'G:\luna-swarm\dist\luna.pyz'
-python -I $L help code
-python -I $L plan --agents 22 --parallel 8 --json
+python -I $L help auto
+python -I $L plan --agents 22 --parallel 6 --json
 python -I $L tools
 '{"expression":"(12.50+0.25)*8"}' | python -I $L call decimal_calc --json
 ~~~
@@ -34,7 +34,7 @@ python -I $L tools
 
 ## 分析與編輯
 
-`run` 執行一次平行分析與整合。下面的模型指令會使用額度。只透過 [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) 以 store=false 呼叫 gpt-6-luna，推理等級固定 high。此 API 專用建置已停用 Codex 訂閱。缺少金鑰或 API 失敗時會停止。doctor、plan、run、code 的 JSON 結果會標示 billing=openai_api 與 subscription_fallback=false。
+`run` 執行一次平行分析與整合。下面的模型指令會使用額度。只透過 [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) 以 store=false 呼叫 gpt-6-luna，推理等級固定 high。此 API 專用建置已停用 Codex 訂閱。缺少金鑰或授權失效時會停止。doctor、plan、run、code 的 JSON 結果會標示 billing=openai_api 與 subscription_fallback=false。
 
 ~~~powershell
 '比較兩種快取策略並說明取捨' | python -I $L run --agents 8 --parallel 4 --no-files --json
@@ -51,7 +51,7 @@ python -I $L code --root G:\my-project --file calc.py --agents 8 '修正負值�
 python -I $L code --root G:\my-project --file calc.py --file helper.py --test test_calc.py --write --iterations 3 --max-requests 32 --max-output-tokens 1024 --json '修正計算並實作 helper.py'
 ~~~
 
-每個角色在自己的暫存目錄呼叫 read_file、edit_file、create_file、python_syntax、decimal_calc、json_query、text_stats、text_diff。程式檢查角色的可寫範圍，依當前雜湊修改副本。整合者用 select_changes 為每個檔案最多選一份修改。未選取的版本留在暫存區並隨任務清除。不要直接執行模型產生的文字指令。
+每個角色在自己的暫存目錄呼叫 read_file、edit_file、create_file、python_syntax、decimal_calc、json_query、text_stats、text_diff。程式檢查角色的可寫範圍，依當前雜湊修改副本。整合者用 select_changes 為每個檔案最多選一份修改。角色暫存目錄會清除，未完成的工作另有本機續跑紀錄。不要直接執行模型產生的文字指令。
 
 預設只回傳差異。加上 --write 才會套用。寫回前重查目標與測試檔，逐檔比對 SHA-256，替換後再讀回。新增檔案不覆寫既有檔。跨檔寫入無整批交易保證，外部程序也可能同時變更檔案。遇到錯誤先核對 applied 清單與磁碟內容，避免盲目重播。
 
@@ -60,14 +60,37 @@ python -I $L code --root G:\my-project --file calc.py --file helper.py --test te
 - 第一輪先量基準，再平行產生候選修改，由整合者選取並驗證。失敗時，下一輪由既有成員擔任 Problem Solver，接收失敗摘要，再交給整合者審查。每次使用獨立請求，迭代只修改指定的專案檔案，不會更新模型權重或全域設定。
 - --iterations 為 1～6，含初始輪，預設 2。一般模式通過就停止。--optimize 以 UTF-8 總 bytes 越小越好，--score 則以驗證模組提供的數值越小越好。保留通過檢查且嚴格改善的版本，同分或退步不覆蓋。若基準已通過且沒有改善，回報 NO_IMPROVEMENT。API 失敗或取消時不套用暫存候選。
 - --test 指向工作區根目錄內獨立且可信任的 Python unittest 模組。使用暫存副本執行，限時 20 秒。零項、跳過或失敗均不能通過。程式只複製選定目標及該測試模組，未複製的相依檔案無法使用。執行時不繼承 API 金鑰。**這會以本機使用者身分執行候選程式。暫存目錄與程序群組不能隔離作業系統或網路，處理不可信程式時請在隔離環境執行。**
-- --score 需要 --test。請在測試模組定義 `def luna_score():`，回傳有限的非負整數或浮點數。建議採固定案例與重複量測中位數，並在任務說明指標意義。驗證失敗時不採用分數。未指定 --test 時只驗證檔案和 Python 語法，功能測試標示 NOT_RUN。
+- Python 的 --score 需要 --test。請在測試模組定義 `def luna_score():`，回傳有限的非負整數或浮點數。建議採固定案例與重複量測中位數，並在任務說明指標意義。驗證失敗時不採用分數。未指定 --test 或 --cpp 時只驗證檔案和 Python 語法，功能測試標示 NOT_RUN。
 - 專案測試須由可信任的上層 Agent 另行執行。可在目標專案使用其既有工具鏈，例如 python -m unittest discover -v。請遵循該專案的規則。MCP 不提供任意 shell。
+
+### 自動模式與 C++23
+
+auto 預設 22 人、六路並行。指定 --file 進入實作，省略則分析。MCP 對應 luna_auto 的 paths。要實際編譯 C++，請從一開始選擇 CLI，使用已授權的本機工具鏈。下例假設工作區含 CMakeLists.txt、tests.cpp 與一份可編輯標頭。測試必須實際引用該標頭。
+
+~~~powershell
+python -I $L auto --root G:\my-project --file include/find.hpp --cpp --extra tests.cpp --write --score --iterations 2 --agents 22 --parallel 6 --max-requests 110 --max-output-tokens 3072 --json '修正搜尋，再降低讀取次數'
+python -I $L usage --root G:\my-project
+~~~
+
+--cpp 在暫存區以 CMake、Ninja、Release、C++23 建置。CMakeLists.txt 自動納入，其他測試及必要輸入逐一列為 --extra，限與編輯目標分開。核對 compile_commands.json 和 Ninja 物件相依紀錄。無法證明所有目標參與建置、CTest 空集合、略過或失敗皆拒絕驗收。--score 要求所有測試合計只印一次 LUNA_SCORE=非負整數，較低者優先。不評分時省略 --score。檢查 verification.steps、compiled、tests、functional_tests 和各輪 iterations。
+
+**僅限可信任且獲准執行的環境。** CMake、編譯器和測試使用本機權限。暫存目錄並無安全隔離，診斷可能傳送給模型。MCP 無法執行上述命令，唯讀 MCP 也不會改檔。
+
+### 失敗恢復與預算
+
+- run、code 預設 8 人，所有模式預設六路，最多 21 路。工作者單獨失敗時，其餘工作者可完成並保存成果。整合者等待所有必要工作者完成。授權、配額、預算等全域錯誤或取消會停止後續派送。
+- 單次輸出預設上限 8,192 tokens，含推理。工作者由 1,536 或 2,048 起，整合者由 4,096 起，均受上限約束。只有 API 明確回覆 incomplete 且原因為 max_output_tokens 時倍增至上限並重試。--retries 為額外 0～3 次，預設 1。--fixed-cap 關閉自適應。逾時、拒答和 HTTP 錯誤不自動重送。
+- code 預設每人每輪最多 4 個工具回合，總請求上限為 4 × agents + 8。run 預設總上限為 agents × (1 + retries)。可指定 --max-steps、--max-requests、--max-output-tokens 和每角色每輪秒數 --timeout。--max-total-output-tokens 在 code 依請求上限、run 依人數分配，另有累計保留檢查。重試與續跑共用累計額度。未知用量保留整筆輸出上限。輸入費用另計，沒有美元硬上限。
+- 執行 usage --run-id RUN_ID --json 或 luna_usage 查詢狀態。修復原因後在同一工作區的原指令加 --resume RUN_ID，MCP 使用 resume。已完成角色不重送，整合者若單獨失敗可只重跑整合者。任務、角色、寫入模式、檔案和驗證輸入需相符。檢查磁碟與已套用清單。省略預算沿用原上限，調高前先取得授權。已結束的工作不能續跑。
+- CLI 和 MCP 把未完成的回答、候選程式與收據保存在 ~/.luna-swarm/runs/WORKSPACE_HASH/RUN_ID.json，未加密且無自動到期。成功後只留摘要。任務放棄且確認無程序使用時，可按需刪除該工作的本機紀錄。避免分享或同步這個目錄。
 
 ### 用量與證據
 
-agents 為 8～22 人，預設 8，含一位整合者。parallel 為 1～21，預設 8 且不超過工作者人數。一般 run 每人一次推理。code 預設每人每輪最多 4 次模型請求，整團最多 4 × agents + 8 次請求，單次最多 2,048 輸出 tokens。可用 --max-steps、--max-requests、--max-output-tokens 調整。--max-total-output-tokens 會平均分配給最大請求數，含推理 tokens，餘數不使用。這些限制不含輸入費用，沒有美元硬上限。--timeout 為每角色每輪的秒數。無自動重試。已送出的請求即使中斷仍可能計費。
+--json 回傳 ok 與 result 或 error。核對退出碼、run_id、completed_roles、reused_roles、reports、verification、changes 和 applied。以最上層 usage 及 receipts 對帳，個別角色報告只統計成功回覆。ticket 是本機預留順序。usage_complete=false 時不可推算未回報的費用。estimated_usd 是依 [標準牌價](https://developers.openai.com/api/docs/models/gpt-6-luna) 的估計，無法判斷實際扣款或免費額度。usage 可離線比對 Platform 匯出的逐分鐘 CSV。時間窗採 UTC 左閉右開，建議用 --project 限定專案。同時段其他請求也會計入。詳見[版本驗證](VERIFICATION.md)。
 
---json 會輸出 ok 與 result 或 error。檢查退出碼、completed、reports、iterations、verification、best_iteration、changes、applied 與 usage。模型文字可能有誤，以實際工具結果與專案測試為準。錯誤可能只含部分用量。
+~~~powershell
+python -I $L usage --csv usage.csv --start 2026-12-31T09:55Z --end 2026-12-31T09:56Z --json
+~~~
 
 ## 其他 Agent 使用
 
@@ -126,7 +149,7 @@ $skill = "$HOME/.agents/skills/luna-swarm"
 {"name":"luna_code","arguments":{"task":"修正整數加總","paths":["series.py"],"agents":8,"parallel":4,"iterations":2,"apply":false}}
 ~~~
 
-預設 OpenAI MCP 含 luna_doctor、luna_plan、luna_run、luna_code 和 10 個本機工具。以 tools 或 tools NAME 查詢。--no-files 關閉檔案工具及 luna_code。call 僅接受本機工具，edit_file、create_file 預設 dry_run=true。
+預設 OpenAI MCP 含 luna_doctor、luna_plan、luna_run、luna_code、luna_auto、luna_usage 和 10 個本機工具。以 tools 或 tools NAME 查詢。--no-files 關閉檔案工具、luna_auto 及 luna_code。call 僅接受本機工具，edit_file、create_file 預設 dry_run=true。
 
 ## 開發與驗證
 
@@ -139,7 +162,7 @@ python build.py
 
 [驗證紀錄](VERIFICATION.md) 包含真實 API、模擬測試及限制。工具與 MCP 傳輸層改編自[hy41flash 22d6247](https://github.com/stevenke1981/hy41flash/tree/22d6247636daacfd6c84cb077b591c7ab076e316)。
 
-## v0.2.0 提示快取
+## 提示快取
 
 OpenAI 的 run 與 code 預設採用 --cache-mode auto。MCP 在 luna_run 或 luna_code 的 arguments 內設定 cache_mode。
 

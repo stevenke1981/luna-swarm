@@ -13,6 +13,18 @@ def has_key():
     return bool(os.getenv("OPENAI_API_KEY", "").strip())
 
 
+def usage_stats(response):
+    usage = response.get("usage") or {}
+    stats = {k: v for k, v in usage.items() if type(v) is int and v >= 0}
+    for group, name in (("input_tokens_details", "cached_tokens"),
+                        ("input_tokens_details", "cache_write_tokens"),
+                        ("output_tokens_details", "reasoning_tokens")):
+        n = (usage.get(group) or {}).get(name)
+        if type(n) is int and n >= 0:
+            stats[name] = n
+    return stats
+
+
 def parse_response(response, *, tools=False):
     if not isinstance(response, dict):
         raise HarnessError("API_PROTOCOL", "Expected a Responses object.")
@@ -20,7 +32,12 @@ def parse_response(response, *, tools=False):
     if actual != MODEL and not (isinstance(actual, str) and actual.startswith(MODEL + "-")):
         raise HarnessError("MODEL_MISMATCH", "Unexpected model in Responses result.")
     if response.get("status") != "completed":
-        raise HarnessError("INCOMPLETE", "No completed response. Check output limit and provider status.")
+        reason = (response.get("incomplete_details") or {}).get("reason")
+        if response.get("status") != "incomplete":
+            raise HarnessError("API_STATUS", "Response failed or was cancelled.", {"usage": usage_stats(response)})
+        raise HarnessError("INCOMPLETE", "No completed response. Check output limit and provider status.",
+                           {"reason": reason if reason in ("max_output_tokens", "content_filter") else "unknown",
+                            "usage": usage_stats(response)})
     messages = []
     calls = []
     for item in response.get("output") or []:
@@ -31,20 +48,13 @@ def parse_response(response, *, tools=False):
             continue
         for part in item.get("content", []):
             if part.get("type") == "refusal":
-                raise HarnessError("REFUSAL", "The model declined this task.")
+                raise HarnessError("REFUSAL", "The model declined this task.", {"usage": usage_stats(response)})
             if part.get("type") == "output_text":
                 messages.append(part.get("text", ""))
     answer = "".join(messages).strip()
     if not answer and not calls:
-        raise HarnessError("INCOMPLETE", "No final output text.")
-    usage = response.get("usage") or {}
-    stats = {k: v for k, v in usage.items() if type(v) is int and v >= 0}
-    for group, name in (("input_tokens_details", "cached_tokens"),
-                        ("input_tokens_details", "cache_write_tokens"),
-                        ("output_tokens_details", "reasoning_tokens")):
-        n = (usage.get(group) or {}).get(name)
-        if type(n) is int and n >= 0:
-            stats[name] = n
+        raise HarnessError("INCOMPLETE", "No final output text.", {"usage": usage_stats(response)})
+    stats = usage_stats(response)
     result = {"answer": answer, "usage": stats, "resolved_model": actual}
     if calls:
         result["calls"] = calls

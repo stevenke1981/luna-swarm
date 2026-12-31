@@ -89,7 +89,7 @@ class PackageTests(unittest.TestCase):
         body = "".join(json.dumps({"jsonrpc": "2.0", **event}) + "\n" for event in events)
         replies = {r["id"]: r["result"] for r in map(json.loads, self.cli("mcp", data=body).splitlines())}
         self.assertEqual(replies[1]["serverInfo"]["name"], "luna-swarm")
-        self.assertEqual(len(replies[2]["tools"]), 14)
+        self.assertEqual(len(replies[2]["tools"]), 16)
         for t in replies[2]["tools"]:
             if t["name"] in ("luna_run", "luna_code"):
                 self.assertEqual(t["inputSchema"]["properties"]["cache_mode"]["default"], "auto")

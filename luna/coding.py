@@ -7,6 +7,7 @@ from time import monotonic
 
 from . import pure, swarm
 from .cache import Batch, messages
+from .session import Session
 from .common import HarnessError, dumps, loads, spec, validate
 from .verify import check, digest, materialize, syntax
 from .workspace import Workspace
@@ -65,10 +66,10 @@ def apply(ws, original, chosen, cancel):
 
 
 class Coding:
-    def __init__(self, service, args, schedule, cancel, test_name=None, score=False):
+    def __init__(self, service, args, schedule, cancel, test_name=None, score=False, *, cpp_inputs=None, ledger=None):
         self.score = score
         self.metric = "score" if score else "bytes"
-        if score and not test_name:
+        if score and not test_name and cpp_inputs is None:
             raise HarnessError("INVALID_ARGUMENT", "A score requires a separate test module.")
         self.service, self.args, self.schedule, self.cancel = service, args, schedule, cancel
         self.paths = args["paths"]
@@ -87,39 +88,40 @@ class Coding:
                 if self.test[1] is None:
                     raise HarnessError("NOT_FOUND", "Missing verification module.")
         self.files = self.original.copy()
-        self.limit = args.get("max_requests", schedule["agents"] * 4 + 8)
-        if self.limit < schedule["agents"]:
-            raise HarnessError("INVALID_ARGUMENT", "Allow at least one request per agent.")
-        self.cap = args.get("max_output_tokens", 2048)
-        if "max_total_output_tokens" in args:
-            self.cap = min(self.cap, args["max_total_output_tokens"] // self.limit)
-            if self.cap < 16:
-                raise HarnessError("INVALID_ARGUMENT", "Allow at least 16 output tokens per request.")
+        self.cpp = None
+        if cpp_inputs is not None:
+            if test_name:
+                raise HarnessError("INVALID_ARGUMENT", "Choose either C++ or Python verification.")
+            from .cpp import CppVerifier
+            self.cpp = CppVerifier(service.workspace.root, self.paths, cpp_inputs, cancel)
         self.lock = Lock()
         self.cache = Batch(args.get("cache_mode", "auto"), schedule["parallel"])
-        self.requests = 0
+        self.session = Session(args, schedule, self.cache, ledger, coding=self)
+        self.limit = self.session.limit
         self.receipts = {}
         self.candidates = {}
         self.selection = {}
         self.history = []
         self.iteration = 1
 
+    @property
+    def requests(self):
+        return self.session.meter.summary()["requests"]
+
+    def verify(self, files):
+        if self.cpp:
+            return self.cpp.check(files, score=self.score)
+        return check(files, self.test, self.cancel, self.score)
+
     def receipt(self, agent):
         return self.receipts.get(agent, {})
 
-    def ask(self, prompt, tools, receipt, cancel, deadline, choice):
+    def ask(self, agent, prompt, tools, receipt, cancel, deadline, choice):
         remaining = deadline - monotonic()
         if remaining <= 0:
             raise HarnessError("TIMEOUT", "Role time limit reached.")
-        def claim():
-            with self.lock:
-                if self.requests >= self.limit:
-                    raise HarnessError("REQUEST_LIMIT", "Stopped at the configured request limit.")
-                self.requests += 1
-                receipt["requests"] += 1
-
-        result = self.cache.infer(prompt, cancel, remaining, claim=claim,
-                                  max_output_tokens=self.cap, tools=tools, choice=choice)
+        result = self.session.infer(agent, prompt, cancel, remaining, receipt=receipt,
+                                    tools=tools, choice=choice)
         for k, v in result["usage"].items():
             receipt["usage"][k] = receipt["usage"].get(k, 0) + v
         return result
@@ -204,7 +206,7 @@ class Coding:
             for step in range(self.args.get("max_steps", 4)):
                 if cancel.is_set():
                     raise HarnessError("CANCELLED", "Stopped before tool round.")
-                result = self.ask(inputs, tools, receipt, cancel, deadline, "required" if lead else "auto")
+                result = self.ask(agent, inputs, tools, receipt, cancel, deadline, "required" if lead else "auto")
                 calls = result.get("calls", [])
                 if not calls:
                     if lead:
@@ -243,7 +245,7 @@ class Coding:
 
     def run(self):
         began = monotonic()
-        self.feedback = check(self.files, self.test, self.cancel, self.score)
+        self.feedback = self.verify(self.files)
         baseline = self.feedback
         optimize = self.args.get("optimize", False)
         best = baseline if baseline["ok"] and optimize else None
@@ -251,7 +253,7 @@ class Coding:
         retained = self.original.copy()
         timeout = self.args.get("timeout", 300)
         task = self.args["task"]
-        result = swarm.run(self.schedule, task, None, cancel=self.cancel, timeout=timeout, coding=self)
+        result = swarm.run(self.schedule, task, None, cancel=self.cancel, timeout=timeout, coding=self, session=self.session)
         first_reports = result["reports"]
         usage = result["usage"].copy()
         rounds = self.args.get("iterations", 2)
@@ -261,7 +263,7 @@ class Coding:
             if iteration == 1:
                 reports = first_reports
             else:
-                if self.requests + 2 > self.limit:
+                if self.requests + 2 > self.limit and not any(k.startswith(f"{iteration}:") for k in self.session.done):
                     stopped = "REQUEST_LIMIT"
                     break
                 self.candidates, self.selection = {}, {}
@@ -271,7 +273,8 @@ class Coding:
                 try:
                     for role in (solver, self.schedule["lead"]):
                         evidence = [{"id": solver["id"], "answer": reports[0]["answer"]}] if reports else None
-                        r = self.role(role, task, evidence, self.cancel, timeout)
+                        r = self.session.perform(role, self, lambda: self.role(
+                            role, task, evidence, self.cancel, timeout))
                         reports.append({**role, "ok": True, **r})
                         for key, value in r["usage"].items():
                             usage[key] = usage.get(key, 0) + value
@@ -281,7 +284,7 @@ class Coding:
             candidate = {**self.files, **self.selection}
             if sum(len(t.encode()) for t in candidate.values() if t is not None) > 64000:
                 raise HarnessError("CONTEXT_SIZE", "Staged files exceed 64000 UTF-8 bytes.")
-            verdict = check(candidate, self.test, self.cancel, self.score)
+            verdict = self.verify(candidate)
             changed = candidate != self.original
             better = changed and verdict["ok"] and (best is None or verdict[self.metric] < best[self.metric])
             self.history.append({"iteration": iteration, "check": verdict, "accepted": better,
@@ -312,6 +315,8 @@ class Coding:
                              for name, text in retained.items() if text != self.original[name]]
         if self.args.get("apply"):
             with self.service.lock:
+                if self.cpp:
+                    self.cpp.assert_unchanged()
                 if self.test and snapshot(self.service.workspace, [self.test[0]])[self.test[0]] != self.test[1]:
                     raise HarnessError("STALE_FILE", "Verification module changed. No writes.")
                 try:

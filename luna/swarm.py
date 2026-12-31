@@ -5,7 +5,7 @@ from time import monotonic
 
 from . import MODEL, EFFORT
 from .common import HarnessError, dumps
-from .cache import messages
+from .cache import messages, stop_batch
 
 ROLES = (
     "requirements and acceptance criteria", "design and decomposition",
@@ -54,7 +54,7 @@ def prompt_for(role, task, context, reports=None, *, structured=False):
             "changes or tests you did not perform. Follow explicit output constraints.\n" + dumps(data))
 
 
-def run(schedule, task, infer, *, context=None, cancel=None, timeout=300, coding=None, structured=False):
+def run(schedule, task, infer, *, context=None, cancel=None, timeout=300, coding=None, structured=False, session=None):
     cancel = cancel or Event()
     start = monotonic()
     records = []
@@ -65,11 +65,14 @@ def run(schedule, task, infer, *, context=None, cancel=None, timeout=300, coding
         try:
             if cancel.is_set():
                 raise HarnessError("CANCELLED", "Request cancelled.")
-            if coding:
-                result = coding.role(role, task, reports, cancel, timeout)
-            else:
+            def execute():
+                if coding:
+                    return coding.role(role, task, reports, cancel, timeout)
                 prompt = prompt_for(role, task, context, reports, structured=structured)
-                result = infer(prompt, cancel, timeout)
+                if session:
+                    return session.infer(role["id"], prompt, cancel, timeout)
+                return infer(prompt, cancel, timeout)
+            result = session.perform(role, coding, execute) if session else execute()
             if not isinstance(result, dict) or not isinstance(result.get("answer"), str) or not result["answer"].strip():
                 raise HarnessError("INCOMPLETE", "Empty agent output.")
             if not isinstance(result.get("usage", {}), dict) or any(
@@ -78,7 +81,8 @@ def run(schedule, task, infer, *, context=None, cancel=None, timeout=300, coding
             return {**result, **role, "ok": True, "elapsed_ms": round((monotonic() - before) * 1000)}
         except Exception as exc:
             error = exc if isinstance(exc, HarnessError) else HarnessError("BACKEND_ERROR", "Unexpected provider error.")
-            cancel.set()
+            if not session or stop_batch(exc):
+                cancel.set()
             extra = coding.receipt(role["id"]) if coding else {}
             return {**role, **extra, "ok": False, "error": error.as_dict(),
                     "elapsed_ms": round((monotonic() - before) * 1000)}
@@ -91,7 +95,6 @@ def run(schedule, task, infer, *, context=None, cancel=None, timeout=300, coding
             records.append(report)
             if not report["ok"]:
                 failed = True
-                cancel.set()
     finally:
         if len(records) != len(schedule["workers"]):
             cancel.set()
