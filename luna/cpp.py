@@ -16,6 +16,8 @@ from .workspace import Workspace
 
 _TIMEOUT = 120
 _MAX_LOG = 4 * 1024 * 1024
+_MAX_DETAIL = 4000  # characters of diagnostics for the next iteration
+_ERROR = re.compile(r"(?i)(?:\b(?:fatal )?error(?: [A-Z]+\d+)?\s*:|undefined (?:reference|symbol)|multiple definition)")
 _CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".ipp", ".inl", ".tpp", ".cppm"}
 # Do not start CMake (including project code) until verifier_tree has attached.
 _LAUNCH = """import subprocess, sys
@@ -43,7 +45,12 @@ def _environment(folder):
     return env
 
 
-def _clean(text, folder):
+def _errors(text):
+    """One line per distinct compiler or linker error. Commands, notes and source excerpts are left out."""
+    return "\n".join(dict.fromkeys(line.strip()[:400] for line in text.splitlines() if _ERROR.search(line)))
+
+
+def _clean(text, folder, limit=1200):
     for path in (folder, Path.home()):
         for name in (str(path), path.as_posix()):
             text = re.sub(re.escape(name), "<local>", text, flags=re.I)
@@ -52,7 +59,7 @@ def _clean(text, folder):
         text = text.replace(key, "[redacted]")
     text = re.sub(r"(?i)(?:sk-[\w-]{8,}|gh[pousr]_\w+|(?:api[_-]?key|token|password|secret|authorization)"
                   r"\s*[:=][^\r\n]*)", "[redacted]", text)
-    return "".join(c for c in text if c.isprintable() or c == "\n")[-1200:]
+    return "".join(c for c in text if c.isprintable() or c == "\n")[-limit:]
 
 
 def _run(argv, folder, env, cancel):
@@ -78,8 +85,14 @@ def _run(argv, folder, env, cancel):
             # Parse the complete report locally. Never expose absolute paths to the model.
             log.seek(0)
             return 0, log.read().decode("utf-8", errors="replace")
-        log.seek(max(0, length - 8192))
-        return proc.returncode, _clean(log.read().decode("utf-8", errors="replace"), folder)
+        if "--build" in argv and proc.returncode:
+            log.seek(0)
+            errors = _errors(log.read().decode("utf-8", errors="replace"))
+            if errors:
+                # The first errors matter most. Cleaning never adds more than a few characters per line.
+                return proc.returncode, _clean(errors, folder, len(errors) * 2)[:_MAX_DETAIL]
+        log.seek(max(0, length - 4 * _MAX_DETAIL))
+        return proc.returncode, _clean(log.read().decode("utf-8", errors="replace"), folder, _MAX_DETAIL)
 
 
 def _compiled(folder, deps, files):
@@ -186,7 +199,7 @@ class CppVerifier:
                                    "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
                                    "-DCMAKE_CXX_STANDARD_REQUIRED=ON", "-DCMAKE_CXX_EXTENSIONS=OFF",
                                    "-DCMAKE_BUILD_TYPE=Release", "-DFETCHCONTENT_FULLY_DISCONNECTED=ON"]),
-                    ("build", [cmake, "--build", "build", "--parallel", "1"]),
+                    ("build", [cmake, "--build", "build", "--parallel", "1", "--", "-k", "0"]),
                     ("deps", [ninja, "-C", "build", "-t", "deps"]),
                     ("ctest", [ctest, "--test-dir", "build", "--no-tests=error", "--verbose",
                                "--timeout", "30", "--output-junit", str(report)])]

@@ -128,6 +128,20 @@ class CppTests(unittest.TestCase):
         self.assertFalse((self.root / "build").exists())
 
     @unittest.skipUnless(CAN_COMPILE, "Requires CMake 3.21+, Ninja and a C++23 compiler")
+    def test_one_build_reports_the_errors_of_every_file(self):
+        names = ["one.cpp", "two.cpp", "three.cpp"]
+        with self.manifest.open("a") as cmake:
+            cmake.write(f"target_sources(probe PRIVATE {' '.join(names)})\n")
+        self.files.update({n: f"int {n[:-4]}() {{ return missing_{n[:-4]}; }}\n" for n in names})
+        result = self.verifier().check(self.files)
+        self.assertFalse(result["ok"])
+        for name in names:
+            self.assertIn(f"missing_{name[:-4]}", result["diagnostics"])
+        self.assertLessEqual(len(result["diagnostics"]), cpp._MAX_DETAIL + 100)
+        self.assertNotIn("-DNDEBUG", result["diagnostics"])  # no compiler command lines
+        self.assertNotIn(str(Path.home()), result["diagnostics"])
+
+    @unittest.skipUnless(CAN_COMPILE, "Requires CMake 3.21+, Ninja and a C++23 compiler")
     def test_uncompiled_targets_are_rejected(self):
         # Listing a target in compile_commands does not mean it was built.
         with self.manifest.open("a") as cmake:
