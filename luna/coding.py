@@ -65,6 +65,9 @@ def apply(ws, original, chosen, cancel):
     return applied
 
 
+PATCH_LIMIT = 32000  # diff characters per file, all of them go to the lead
+
+
 class Coding:
     def __init__(self, service, args, schedule, cancel, test_name=None, score=False, *, cpp_inputs=None, ledger=None):
         self.score = score
@@ -138,7 +141,12 @@ class Coding:
             opts = {**args, "dry_run": False}
             if name == "edit_file":
                 opts["sha256"] = ws.call("file_hash", {"path": path})["sha256"]
-            return ws.call(name, opts)
+            result = ws.call(name, opts)
+            # Tell the worker while it can still shorten the file. collect() rejects it otherwise.
+            size = len(pure.unified(self.files[path] or "", snapshot(ws, [path])[path]))
+            if size > PATCH_LIMIT:
+                result = {**result, "warning": f"The diff has {size} characters. Shorten it to {PATCH_LIMIT}."}
+            return result
         if name == "python_syntax":
             return syntax(path, ws.call("read_file", args)["text"])
         return ws.call(name, args)
@@ -150,8 +158,8 @@ class Coding:
             if after is None or after == self.files[name]:
                 continue
             patch = pure.unified(self.files[name] or "", after)
-            if len(patch) > 16000:
-                raise HarnessError("PATCH_SIZE", "Reduce the staged change to 16000 diff characters.")
+            if len(patch) > PATCH_LIMIT:
+                raise HarnessError("PATCH_SIZE", f"Reduce the staged change to {PATCH_LIMIT} diff characters.")
             proposals[f"{agent}.{i+1}"] = (name, after, patch)
         with self.lock:
             self.candidates.update(proposals)

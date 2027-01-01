@@ -64,6 +64,21 @@ class CodingTests(unittest.TestCase):
         self.assertIn("Problem Solver", result["iterations"][1]["reports"][0]["role"])
         self.assertIn("x+1", self.src.read_text())
 
+    def test_worker_is_told_to_shorten_an_oversized_change(self):
+        seen = []
+
+        def verbose(inputs, *args, **kwargs):
+            if len(inputs) == 3 and "proposals" not in inputs[0]["content"][-1]["text"]:
+                seen.append(json.loads(inputs[-1]["output"]).get("warning", ""))
+                return reply("edit_file", path="f.py", old="#" * 33000, new="")
+            return self.fake(inputs, *args, **kwargs)
+        self.change = "x+1" + "#" * 33000
+        with patch("luna.platform.infer", verbose):
+            result = self.service.call("luna_code", self.args, test_name=self.test.name)
+        self.assertTrue(seen and all("Shorten it to 32000" in text for text in seen))
+        self.assertEqual(result["applied"], ["f.py"])
+        self.assertEqual(self.src.read_bytes(), b"def f(x):\n    return x+1\n")
+
     def test_worse_iteration_discarded(self):
         def degrade(inputs, *args, **kwargs):
             self.change = "(x+1)" if '"iteration":2' in inputs[0]["content"][-1]["text"] else "x+1"
