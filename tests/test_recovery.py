@@ -62,6 +62,11 @@ class RecoveryTests(TestCase):
         self.assertEqual(out["peak_parallel"] <= 6, True)
         self.assertTrue(self.svc().call("luna_usage", {"run_id": out["run_id"]})["finished"])
 
+    def test_last_retry_reaches_an_explicit_limit(self):
+        self.fail = {"W12"}
+        self.svc().call("luna_run", {**self.args, "max_output_tokens": 40000})
+        self.assertEqual([n for a, n in self.calls if a == "W12"], [1536, 40000])
+
     def test_worker_isolated_and_only_missing_work_resumed(self):
         self.fail = {"W12"}
         with self.assertRaises(HarnessError) as err:

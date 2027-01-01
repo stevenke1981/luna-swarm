@@ -25,6 +25,7 @@ class Session:
         limits = self.state.get("limits", {})
         self.limit = args.get("max_requests", limits.get("max_requests", default))
         self.maximum = args.get("max_output_tokens", limits.get("max_output_tokens", 8192))
+        self.raised = "max_output_tokens" in args
         total = args.get("max_total_output_tokens", limits.get("max_total_output_tokens"))
         if total:
             self.maximum = min(self.maximum, total // (self.limit if coding else schedule["agents"]))
@@ -143,7 +144,9 @@ class Session:
                 timeout = deadline - monotonic()
                 if timeout <= 0:
                     raise
-                cap = min(cap * 2, self.maximum)
+                # A caller who raised the limit must be able to reach it before the run stops.
+                final = self.raised and attempt + 1 == self.attempts
+                cap = self.maximum if final else min(cap * 2, self.maximum)
                 continue
             self.meter.record(ticket, answer.get("usage"))
             self.save()

@@ -79,7 +79,7 @@ python -I $L usage --root G:\my-project
 ### 失敗恢復與預算
 
 - run、code 預設 8 人，所有模式預設六路，最多 21 路。工作者單獨失敗時，其餘工作者可完成並保存成果。整合者等待所有必要工作者完成。授權、配額、預算等全域錯誤或取消會停止後續派送。
-- 單次輸出預設上限 8,192 tokens，含推理。工作者由 1,536 或 2,048 起，整合者由 4,096 起，均受上限約束。只有 API 明確回覆 incomplete 且原因為 max_output_tokens 時倍增至上限並重試。--retries 為額外 0～3 次，預設 1。--fixed-cap 關閉自適應。逾時、拒答和 HTTP 錯誤不自動重送。
+- 單次輸出預設上限 8,192 tokens，含推理。工作者由 1,536 或 2,048 起，整合者由 4,096 起，均受上限約束。只有 API 明確回覆 incomplete 且原因為 max_output_tokens 時倍增至上限並重試。有明確指定 --max-output-tokens 時，最後一次重試直接使用該上限。--retries 為額外 0～3 次，預設 1。--fixed-cap 關閉自適應。逾時、拒答和 HTTP 錯誤不自動重送。
 - code 預設每人每輪最多 4 個工具回合，總請求上限為 4 × agents + 8。run 預設總上限為 agents × (1 + retries)。可指定 --max-steps、--max-requests、--max-output-tokens 和每角色每輪秒數 --timeout。--max-total-output-tokens 在 code 依請求上限、run 依人數分配，另有累計保留檢查。重試與續跑共用累計額度。未知用量保留整筆輸出上限。輸入費用另計，沒有美元硬上限。
 - 執行 usage --run-id RUN_ID --json 或 luna_usage 查詢狀態。修復原因後在同一工作區的原指令加 --resume RUN_ID，MCP 使用 resume。已完成角色不重送，整合者若單獨失敗可只重跑整合者。任務、角色、寫入模式、檔案和驗證輸入需相符。檢查磁碟與已套用清單。省略預算沿用原上限，調高前先取得授權。已結束的工作不能續跑。
 - CLI 和 MCP 把未完成的回答、候選程式與收據保存在 ~/.luna-swarm/runs/WORKSPACE_HASH/RUN_ID.json，未加密且無自動到期。成功後只留摘要。任務放棄且確認無程序使用時，可按需刪除該工作的本機紀錄。避免分享或同步這個目錄。
