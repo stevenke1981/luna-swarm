@@ -41,7 +41,7 @@ python -I $L tools
 python -I $L run --provider openai --context-file interface.txt '列出此介面漏掉的邊界條件'
 ~~~
 
-`code` 使用 OpenAI 原生 [function calling](https://developers.openai.com/api/docs/guides/function-calling) 編輯檔案。每個 `--file` 都是相對於 --root 的明確目標。未指定 --root 時使用啟動目錄。模型會收到目標內容、任務、工具結果及必要的診斷，整合者還會收到候選差異與報告。請先確認資料可傳給 OpenAI。只支援 UTF-8 文字，最多 21 個目標，合計上限 64,000 bytes。新檔的上層目錄需已存在。以 / 分隔路徑。
+`code` 使用 OpenAI 原生 [function calling](https://developers.openai.com/api/docs/guides/function-calling) 編輯檔案。每個 `--file` 都是相對於 --root 的明確目標。未指定 --root 時使用啟動目錄。模型會收到目標內容、任務、工具結果及必要的診斷，整合者還會收到候選差異與報告。請先確認資料可傳給 OpenAI。只支援 UTF-8 文字，最多 21 個目標，合計上限 128,000 bytes。新檔的上層目錄需已存在。以 / 分隔路徑。
 
 ~~~powershell
 # 預覽差異，仍會呼叫模型
@@ -170,6 +170,7 @@ OpenAI 的 run 與 code 預設採用 --cache-mode auto。MCP 在 luna_run 或 lu
 - **parallel** 保留相同的前綴安排和快取邊界，直接開始平行處理。對已頻繁使用相同上下文、或較在意第一輪延遲的工作可選此模式。
 - 建議重用相同檔案內容、工具定義和任務描述。日期、隨機編號等易變內容盡量放在任務末尾。穩定的指令與參考資料優先，任務在其後，再附上角色、迭代狀態、驗證回饋及整合報告。模型永遠收到本次的實際輸入。每份報告仍由獨立推理產生，不會重用舊答案或上次的寫入結果。
 - 依 [OpenAI 提示快取指南](https://developers.openai.com/api/docs/guides/prompt-caching)，GPT-6 Luna 的可快取前綴至少要有 1,024 tokens，實際門檻以 API 計算為準。位元組估計只用於調度。保留平台預設保存期間，無 12h 延長設定，不補入無用字串。程式碼工作者保留工具歷史的隱式快取，並標示共用段落。單輪分析與程式碼整合者只標示可重用段落。模型和工具定義不同時不假設能共享快取。
+- code 的每個角色都送出同一份工具清單和共同指令，再用 allowed_tools 限制可呼叫的工具，所以整合者也能讀取工作者寫入的前綴。files 永遠是原始內容，後續輪次只在任務之後附加該輪改變的 current_files 和檢查結果，第 2 輪起仍沿用前一輪的前綴。模型重讀自己剛建立且未修改的檔案時只回傳 unchanged，不重送全文。
 
 ~~~powershell
 $L = 'G:\luna-swarm\dist\luna.pyz'

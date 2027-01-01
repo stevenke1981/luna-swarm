@@ -43,6 +43,53 @@ class CacheTests(unittest.TestCase):
         changed = cache.messages("dev", {"files": files, "task": "one"}, {"iteration": 1})
         self.assertNotEqual(changed[0]["content"][0], a[0])
 
+    def test_lead_and_later_iterations_keep_the_worker_prefix(self):
+        import tempfile
+        seen = []
+
+        def provider(inputs, cancel, t, max_output_tokens, tools, choice):
+            content = inputs[0]["content"]
+            data = json.loads(content[-1]["text"])
+            if len(inputs) == 1:
+                seen.append((data["assignment"]["id"], data["iteration"], json.dumps(tools),
+                             [b["text"] for b in content[:-1]], choice))
+                marks = ["prompt_cache_breakpoint" in b for b in content]
+                self.assertLessEqual(sum(marks), 3)
+                self.assertTrue(marks[0] and marks[-2] and marks[-3] and not marks[-1])
+            usage = {"input_tokens": 1, "output_tokens": 1}
+            if "proposals" in data:
+                args = json.dumps({"ids": next(iter(data["proposals"])), "summary": "s"})
+                return {"answer": "", "usage": usage,
+                        "calls": [{"name": "select_changes", "call_id": "c", "arguments": args}]}
+            if len(inputs) > 1:
+                return {"answer": "done", "usage": usage}
+            files = json.loads(content[0]["text"].split("\n")[1])["files"]
+            for block in content[1:-1]:
+                files.update(json.loads(block["text"]).get("current_files", {}))
+            now = files["f.py"]
+            args = json.dumps({"path": "f.py", "old": now, "new": now + "x"})
+            return {"answer": "", "usage": usage,
+                    "calls": [{"name": "edit_file", "call_id": "c", "arguments": args}]}
+
+        with tempfile.TemporaryDirectory() as root, patch("luna.platform.infer", provider):
+            (Path(root) / "f.py").write_text("(" + "#" * 3000, encoding="utf-8")  # never compiles
+            with self.assertRaises(HarnessError) as err:
+                Service(Path(root)).call("luna_code", {"paths": ["f.py"], "task": "t", "iterations": 3})
+        self.assertEqual(err.exception.code, "NO_VERIFIED_CHANGE")
+        self.assertEqual(len({s[2] for s in seen}), 1)  # identical tools for the workers and the lead
+        for iteration in (1, 2, 3):
+            self.assertEqual(len({tuple(s[3]) for s in seen if s[1] == iteration}), 1)
+        rounds = [next(s[3] for s in seen if s[1] == iteration) for iteration in (1, 2, 3)]
+        self.assertEqual([len(r) for r in rounds], [3, 4, 5])
+        self.assertEqual(rounds[1][:3], rounds[0])  # every iteration only appends
+        self.assertEqual(rounds[2][:4], rounds[1])
+        self.assertEqual({s[0] for s in seen if s[1] == 2}, {"W01", "L01"})
+        for role, _, _, _, choice in seen:
+            names = {t["name"] for t in choice["tools"]}
+            self.assertEqual(choice["mode"], "required" if role == "L01" else "auto")
+            self.assertEqual(names == {"select_changes"}, role == "L01")
+            self.assertEqual("edit_file" in names, role != "L01")
+
     @patch.dict("os.environ", {"OPENAI_API_KEY": "offline-only"})
     @patch("luna.platform.http.client.HTTPSConnection")
     def test_exact_api_controls_and_accounting(self, http):
@@ -55,12 +102,16 @@ class CacheTests(unittest.TestCase):
             "usage": {"input_tokens": 1500, "input_tokens_details": {"cached_tokens": 1100, "cache_write_tokens": 280}}
         }).encode()
         for tools, choice, mode in [(None, "auto", "explicit"), ([coding.EDIT], "auto", "implicit"),
-                                    ([coding.SELECT], "required", "explicit")]:
+                                    ([coding.SELECT], "required", "explicit"),
+                                    (coding.TOOLS, coding.allow(coding.TOOLS[:-1], "auto"), "implicit"),
+                                    (coding.TOOLS, coding.allow([coding.SELECT], "required"), "explicit")]:
             msg = cache.messages("role", {"task": "x" * 5000}, {"assignment": "worker"})
             r = platform.infer(msg, threading.Event(), 5, tools=tools, choice=choice)
             body = json.loads(conn.request.call_args.args[2])
             self.assertEqual(body["prompt_cache_options"], {"mode": mode})
             self.assertEqual(body["input"][0]["content"][0]["prompt_cache_breakpoint"], {"mode": "explicit"})
+            if tools:
+                self.assertEqual(body["tool_choice"], choice)
             self.assertFalse(body["store"])
             self.assertNotIn("prompt_cache_key", body)
             self.assertEqual(r["usage"]["cache_write_tokens"], 280)

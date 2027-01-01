@@ -69,7 +69,8 @@ def infer(prompt, cancel, timeout, max_output_tokens=None, *, tools=None, choice
     if isinstance(prompt, list) and prompt and isinstance(prompt[0].get("content"), list):
         # Workers append tool results to the same history. A one-shot lead or run
         # needs only the explicit shared boundaries, not a write of its unique tail.
-        mode = "implicit" if tools and choice == "auto" else "explicit"
+        picked = choice.get("mode") if isinstance(choice, dict) else choice
+        mode = "implicit" if tools and picked == "auto" else "explicit"
         payload["prompt_cache_options"] = {"mode": mode}
     if tools:
         payload.update(tools=tools, tool_choice=choice, parallel_tool_calls=False)

@@ -37,7 +37,10 @@ class CodingTests(unittest.TestCase):
         if len(inputs) > 1:
             self.assertEqual(inputs[-1]["type"], "function_call_output")
             return reply()
-        original = data["files"]["f.py"].split("return ")[1].strip()
+        files = data["files"]
+        for block in inputs[0]["content"][1:-1]:
+            files = {**files, **json.loads(block["text"]).get("current_files", {})}
+        original = files["f.py"].split("return ")[1].strip()
         return reply("edit_file", path="f.py", old=original, new=self.change)
 
     def test_cli_verifier_and_receipts(self):
@@ -78,6 +81,29 @@ class CodingTests(unittest.TestCase):
         self.assertTrue(seen and all("Shorten it to 32000" in text for text in seen))
         self.assertEqual(result["applied"], ["f.py"])
         self.assertEqual(self.src.read_bytes(), b"def f(x):\n    return x+1\n")
+
+    def test_model_is_not_billed_for_reading_its_own_file_back(self):
+        outputs = []
+
+        def reader(inputs, *args, **kwargs):
+            data = json.loads(inputs[0]["content"][-1]["text"])
+            if "proposals" in data:
+                return reply("select_changes", ids="W01.1", summary="new")
+            if len(inputs) > 1:
+                outputs.append(json.loads(inputs[-1]["output"]))
+            steps = [("create_file", dict(path="g.py", content="a = 1\n")), ("read_file", dict(path="g.py")),
+                     ("edit_file", dict(path="g.py", old="1", new="2")), ("read_file", dict(path="g.py"))]
+            step = len(inputs) // 2
+            return reply(steps[step][0], **steps[step][1]) if step < len(steps) else reply()
+        with patch("luna.platform.infer", reader):
+            try:
+                self.service.call("luna_code", {**self.args, "paths": ["g.py"], "apply": False, "iterations": 1,
+                                                "max_steps": 5, "parallel": 1}, test_name=self.test.name)
+            except HarnessError as exc:
+                self.assertEqual(exc.code, "NO_VERIFIED_CHANGE")  # f.py stays broken on purpose
+        self.assertTrue(outputs[1]["unchanged"])
+        self.assertNotIn("text", outputs[1])
+        self.assertEqual(outputs[3]["text"], "a = 2\n")  # an edited file is returned in full
 
     def test_worse_iteration_discarded(self):
         def degrade(inputs, *args, **kwargs):

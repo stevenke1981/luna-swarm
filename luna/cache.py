@@ -14,8 +14,8 @@ def stop_batch(error):
     })
 
 
-def messages(instruction, shared, personal):
-    """Separate reusable data and the shared task from role-specific instructions."""
+def messages(instruction, shared, personal, states=()):
+    """Order data from most to least reusable: files, task, one appended state per iteration, role."""
     blocks = []
 
     def mark(text):
@@ -33,6 +33,12 @@ def messages(instruction, shared, personal):
         mark(task)
     else:
         mark(first + task)
+    for state in states:
+        mark(dumps(state) + "\n")
+    # One request writes at most four boundaries, and a tool history uses one of them. Keep the files,
+    # the previous iteration (to read) and this iteration (to write).
+    for block in blocks[1:-2]:
+        del block["prompt_cache_breakpoint"]
     blocks.append({"type": "input_text", "text": dumps(personal)})
     return [{"role": "user", "content": blocks}]
 
